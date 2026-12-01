@@ -23,6 +23,9 @@ import updateCartItem from "../../controllers/restaurantController/user/cart/upd
 import removeCartItem from "../../controllers/restaurantController/user/cart/removeCartItem.js";
 import clearCart from "../../controllers/restaurantController/user/cart/clearCart.js";
 import checkout from "../../controllers/restaurantController/user/cart/checkout.js";
+import getCustomerNotifications from "../../controllers/restaurantController/user/notifications/getCustomerNotifications.js";
+import markCustomerNotificationRead from "../../controllers/restaurantController/user/notifications/markCustomerNotificationRead.js";
+import markAllCustomerNotificationsRead from "../../controllers/restaurantController/user/notifications/markAllCustomerNotificationsRead.js";
 
 const router = express.Router();
 
@@ -77,5 +80,18 @@ router.post("/checkout", userAuthMiddleware, checkout);
 router.post("/orders", userAuthMiddleware, placeOrder);
 router.get("/orders", userAuthMiddleware, getMyOrders);
 router.get("/orders/:orderId", userAuthMiddleware, getOrderById);
+
+// Bell notifications — customer site (web + mobile)
+router.get("/notifications", userAuthMiddleware, getCustomerNotifications);
+router.put(
+    "/notifications/read-all",
+    userAuthMiddleware,
+    markAllCustomerNotificationsRead
+);
+router.put(
+    "/notifications/:notificationId/read",
+    userAuthMiddleware,
+    markCustomerNotificationRead
+);
 
 export default router;

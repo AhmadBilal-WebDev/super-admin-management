@@ -2,6 +2,7 @@ import { Server } from "socket.io";
 import jwt from "jsonwebtoken";
 import Merchant from "../models/superadminModels/bussiness/merchant.js";
 import Staff from "../models/restaurantModels/staff.js";
+import Customer from "../models/restaurantModels/customer.js";
 import RevokedOwnerToken from "../models/restaurantModels/revokedOwnerToken.js";
 import { getOwnerTokenKey } from "../utils/tenantUtils/ownerAuthToken.js";
 
@@ -10,6 +11,11 @@ let io = null;
 const merchantRoom = (merchantId) => `merchant:${String(merchantId)}`;
 const branchRoom = (merchantId, branchId) =>
     `merchant:${String(merchantId)}:branch:${String(branchId)}`;
+const kitchenRoom = (merchantId) => `merchant:${String(merchantId)}:kitchen`;
+const kitchenBranchRoom = (merchantId, branchId) =>
+    `merchant:${String(merchantId)}:branch:${String(branchId)}:kitchen`;
+const staffRoom = (staffId) => `staff:${String(staffId)}`;
+const customerRoom = (customerId) => `customer:${String(customerId)}`;
 
 const getTokenFromHandshake = (socket) => {
     const authToken = socket.handshake?.auth?.token;
@@ -45,8 +51,45 @@ const authenticateSocket = async (socket) => {
     }
 
     const accountType = decoded.accountType || "owner";
+
+    // Customer app / website
+    if (accountType === "customer") {
+        const customer = await Customer.findById(
+            decoded.id || decoded.customerId
+        );
+
+        if (!customer || customer.isActive === false) {
+            throw new Error("Unauthorized. Customer not found");
+        }
+
+        if ((customer.tokenVersion || 0) !== (decoded.tokenVersion || 0)) {
+            throw new Error("Session expired. Please login again");
+        }
+
+        if (customer.isVerified !== true) {
+            throw new Error("Please verify your email OTP first");
+        }
+
+        const merchant = await Merchant.findById(customer.merchantId).select(
+            "-password -otp"
+        );
+
+        if (!merchant || merchant.isActive === false) {
+            throw new Error("Restaurant is inactive");
+        }
+
+        return {
+            accountType: "customer",
+            merchantId: merchant._id,
+            actorId: customer._id,
+            customerId: customer._id,
+            accessAllBranches: false,
+            branchIds: customer.branchId ? [customer.branchId] : [],
+        };
+    }
+
     if (!["owner", "staff"].includes(accountType)) {
-        throw new Error("Unauthorized. Restaurant access only");
+        throw new Error("Unauthorized. Invalid account type");
     }
 
     const isRevoked = await RevokedOwnerToken.exists({
@@ -82,8 +125,10 @@ const authenticateSocket = async (socket) => {
             accountType: "staff",
             merchantId: merchant._id,
             actorId: staff._id,
+            staffId: staff._id,
             accessAllBranches: staff.accessAllBranches === true,
             branchIds: Array.isArray(staff.branchIds) ? staff.branchIds : [],
+            roleName: staff.roleName || "",
         };
     }
 
@@ -105,6 +150,7 @@ const authenticateSocket = async (socket) => {
         actorId: merchant._id,
         accessAllBranches: true,
         branchIds: [],
+        roleName: "owner",
     };
 };
 
@@ -115,7 +161,6 @@ const initRestaurantSocket = (httpServer) => {
             credentials: true,
             methods: ["GET", "POST"],
         },
-        // Works well for web + React Native / Flutter socket clients
         transports: ["websocket", "polling"],
         path: "/socket.io",
     });
@@ -132,11 +177,30 @@ const initRestaurantSocket = (httpServer) => {
 
     io.on("connection", (socket) => {
         const session = socket.data.session;
+
+        if (session.accountType === "customer") {
+            const room = customerRoom(session.customerId);
+            socket.join(room);
+            socket.emit("socket:ready", {
+                success: true,
+                accountType: "customer",
+                customerId: session.customerId,
+                merchantId: session.merchantId,
+                room,
+            });
+            return;
+        }
+
+        // Owner / staff dashboard + kitchen
         const room = merchantRoom(session.merchantId);
-
         socket.join(room);
+        socket.join(kitchenRoom(session.merchantId));
 
-        // Staff with limited branches also join branch rooms
+        // Personal staff room — for chef-assigned order notifications
+        if (session.accountType === "staff" && session.staffId) {
+            socket.join(staffRoom(session.staffId));
+        }
+
         if (
             session.accountType === "staff" &&
             session.accessAllBranches !== true &&
@@ -144,6 +208,7 @@ const initRestaurantSocket = (httpServer) => {
         ) {
             session.branchIds.forEach((id) => {
                 socket.join(branchRoom(session.merchantId, id));
+                socket.join(kitchenBranchRoom(session.merchantId, id));
             });
         }
 
@@ -151,12 +216,26 @@ const initRestaurantSocket = (httpServer) => {
             success: true,
             accountType: session.accountType,
             merchantId: session.merchantId,
+            staffId: session.staffId || null,
             room,
+            kitchenRoom: kitchenRoom(session.merchantId),
+            staffRoom: session.staffId ? staffRoom(session.staffId) : null,
         });
 
         socket.on("notifications:subscribe", () => {
             socket.join(room);
             socket.emit("notifications:subscribed", { room });
+        });
+
+        socket.on("kitchen:subscribe", () => {
+            socket.join(kitchenRoom(session.merchantId));
+            if (session.staffId) {
+                socket.join(staffRoom(session.staffId));
+            }
+            socket.emit("kitchen:subscribed", {
+                room: kitchenRoom(session.merchantId),
+                staffRoom: session.staffId ? staffRoom(session.staffId) : null,
+            });
         });
 
         socket.on("disconnect", () => {
@@ -169,39 +248,114 @@ const initRestaurantSocket = (httpServer) => {
 
 const getIO = () => io;
 
-/**
- * Emit new order to owner/staff dashboards (web + mobile).
- * Owner/all-branch staff listen on merchant room.
- * Limited staff should also listen on branch room events if needed —
- * we emit both merchant + branch rooms.
- */
-const emitNewOrderToOwner = ({ merchantId, branchId, payload }) => {
+const emitToMerchant = (merchantId, event, payload, branchId = null) => {
     if (!io || !merchantId) return;
 
     const eventPayload = {
-        type: "new_order",
         ...payload,
         emittedAt: new Date().toISOString(),
     };
 
-    io.to(merchantRoom(merchantId)).emit("order:new", eventPayload);
-    io.to(merchantRoom(merchantId)).emit("notification:new", eventPayload);
+    io.to(merchantRoom(merchantId)).emit(event, eventPayload);
 
     if (branchId) {
-        io.to(branchRoom(merchantId, branchId)).emit("order:new", eventPayload);
-        io.to(branchRoom(merchantId, branchId)).emit(
+        io.to(branchRoom(merchantId, branchId)).emit(event, eventPayload);
+    }
+};
+
+const emitNewOrderToOwner = ({ merchantId, branchId, payload }) => {
+    emitToMerchant(merchantId, "order:new", { type: "new_order", ...payload }, branchId);
+    emitToMerchant(
+        merchantId,
+        "notification:new",
+        { type: "new_order", ...payload },
+        branchId
+    );
+};
+
+const emitOrderStatusToOwner = ({ merchantId, branchId, payload }) => {
+    emitToMerchant(
+        merchantId,
+        "order:updated",
+        { type: "order_update", ...payload },
+        branchId
+    );
+    emitToMerchant(
+        merchantId,
+        "notification:new",
+        { type: "order_update", ...payload },
+        branchId
+    );
+};
+
+/**
+ * Kitchen realtime:
+ * - If assignedChefId → ONLY that chef gets order:kitchen + bell sound
+ * - Else → all kitchen room (current behavior)
+ * Owner dashboard still gets separate order:updated via emitOrderStatusToOwner.
+ */
+const emitOrderToKitchen = ({
+    merchantId,
+    branchId,
+    assignedChefId = null,
+    payload,
+}) => {
+    if (!io || !merchantId) return;
+
+    const eventPayload = {
+        type: "kitchen_order",
+        assignedChefId: assignedChefId || null,
+        ...payload,
+        emittedAt: new Date().toISOString(),
+    };
+
+    if (assignedChefId) {
+        const room = staffRoom(assignedChefId);
+        io.to(room).emit("order:kitchen", eventPayload);
+        io.to(room).emit("notification:new", eventPayload);
+        return;
+    }
+
+    io.to(kitchenRoom(merchantId)).emit("order:kitchen", eventPayload);
+    io.to(kitchenRoom(merchantId)).emit("notification:new", eventPayload);
+
+    if (branchId) {
+        io.to(kitchenBranchRoom(merchantId, branchId)).emit(
+            "order:kitchen",
+            eventPayload
+        );
+        io.to(kitchenBranchRoom(merchantId, branchId)).emit(
             "notification:new",
             eventPayload
         );
     }
 };
 
+const emitOrderStatusToCustomer = ({ customerId, payload }) => {
+    if (!io || !customerId) return;
+
+    const eventPayload = {
+        ...payload,
+        emittedAt: new Date().toISOString(),
+    };
+
+    io.to(customerRoom(customerId)).emit("order:status", eventPayload);
+    io.to(customerRoom(customerId)).emit("notification:new", eventPayload);
+};
+
 export {
     initRestaurantSocket,
     getIO,
     emitNewOrderToOwner,
+    emitOrderStatusToOwner,
+    emitOrderToKitchen,
+    emitOrderStatusToCustomer,
     merchantRoom,
     branchRoom,
+    kitchenRoom,
+    kitchenBranchRoom,
+    staffRoom,
+    customerRoom,
 };
 
 export default initRestaurantSocket;

@@ -46,6 +46,17 @@ import getPublicDeals from "../../controllers/restaurantController/deals/getPubl
 import updateDeal from "../../controllers/restaurantController/deals/updateDeal.js";
 import deleteDeal from "../../controllers/restaurantController/deals/deleteDeal.js";
 import getOwnerOrders from "../../controllers/restaurantController/owner/orders/getOwnerOrders.js";
+import getKitchenOrders from "../../controllers/restaurantController/owner/orders/getKitchenOrders.js";
+import confirmOrder from "../../controllers/restaurantController/owner/orders/confirmOrder.js";
+import rejectOrder from "../../controllers/restaurantController/owner/orders/rejectOrder.js";
+import kitchenAcceptOrder from "../../controllers/restaurantController/owner/orders/kitchenAcceptOrder.js";
+import kitchenRejectOrder from "../../controllers/restaurantController/owner/orders/kitchenRejectOrder.js";
+import kitchenStartPreparing from "../../controllers/restaurantController/owner/orders/kitchenStartPreparing.js";
+import kitchenMarkReady from "../../controllers/restaurantController/owner/orders/kitchenMarkReady.js";
+import kitchenMoveToPacking from "../../controllers/restaurantController/owner/orders/kitchenMoveToPacking.js";
+import markOutForDelivery from "../../controllers/restaurantController/owner/orders/markOutForDelivery.js";
+import markDelivered from "../../controllers/restaurantController/owner/orders/markDelivered.js";
+import getKitchenChefs from "../../controllers/restaurantController/owner/orders/getKitchenChefs.js";
 import getOwnerNotifications from "../../controllers/restaurantController/owner/notifications/getOwnerNotifications.js";
 import markNotificationRead from "../../controllers/restaurantController/owner/notifications/markNotificationRead.js";
 import markAllNotificationsRead from "../../controllers/restaurantController/owner/notifications/markAllNotificationsRead.js";
@@ -178,6 +189,53 @@ router.delete("/deals/:id", restaurantAuthMiddleware, deleteDeal);
 
 // Orders — owner dashboard (customer orders)
 router.get("/orders", restaurantAuthMiddleware, getOwnerOrders);
+router.get("/orders/chefs", restaurantAuthMiddleware, getKitchenChefs);
+router.get("/orders/kitchen", restaurantAuthMiddleware, getKitchenOrders);
+router.put(
+    "/orders/:orderId/confirm",
+    restaurantAuthMiddleware,
+    confirmOrder
+);
+router.put(
+    "/orders/:orderId/reject",
+    restaurantAuthMiddleware,
+    rejectOrder
+);
+router.put(
+    "/orders/:orderId/kitchen/accept",
+    restaurantAuthMiddleware,
+    kitchenAcceptOrder
+);
+router.put(
+    "/orders/:orderId/kitchen/reject",
+    restaurantAuthMiddleware,
+    kitchenRejectOrder
+);
+router.put(
+    "/orders/:orderId/kitchen/preparing",
+    restaurantAuthMiddleware,
+    kitchenStartPreparing
+);
+router.put(
+    "/orders/:orderId/kitchen/packing",
+    restaurantAuthMiddleware,
+    kitchenMoveToPacking
+);
+router.put(
+    "/orders/:orderId/kitchen/ready",
+    restaurantAuthMiddleware,
+    kitchenMarkReady
+);
+router.put(
+    "/orders/:orderId/delivery",
+    restaurantAuthMiddleware,
+    markOutForDelivery
+);
+router.put(
+    "/orders/:orderId/delivered",
+    restaurantAuthMiddleware,
+    markDelivered
+);
 
 // Bell notifications — owner dashboard (web + mobile)
 router.get("/notifications", restaurantAuthMiddleware, getOwnerNotifications);

@@ -201,12 +201,15 @@ const orderSchema = new mongoose.Schema(
             enum: [
                 "pending",
                 "confirmed",
+                "kitchen_accepted",
                 "preparing",
+                "packing",
                 "ready",
                 "out_for_delivery",
                 "delivered",
                 "completed",
                 "cancelled",
+                "rejected",
             ],
             default: "pending",
             index: true,
@@ -218,6 +221,80 @@ const orderSchema = new mongoose.Schema(
                 at: { type: Date, default: Date.now },
             },
         ],
+        // Owner/admin confirms → kitchen waiting queue
+        confirmedAt: {
+            type: Date,
+            default: null,
+        },
+        kitchenReceivedAt: {
+            type: Date,
+            default: null,
+        },
+        // Optional: assign to a specific chef at confirm time
+        assignedChefId: {
+            type: mongoose.Schema.Types.ObjectId,
+            ref: "restaurantstaff",
+            default: null,
+            index: true,
+        },
+        assignedChefName: {
+            type: String,
+            default: "",
+            trim: true,
+        },
+        assignedAt: {
+            type: Date,
+            default: null,
+        },
+        // Chef accepted (NOT preparing yet) + ETA until prepare starts
+        kitchenAcceptedAt: {
+            type: Date,
+            default: null,
+        },
+        prepareStartsInMinutes: {
+            type: Number,
+            default: null,
+            min: 0,
+        },
+        prepareStartsAt: {
+            type: Date,
+            default: null,
+        },
+        // Chef started preparing
+        preparingAt: {
+            type: Date,
+            default: null,
+        },
+        packingAt: {
+            type: Date,
+            default: null,
+        },
+        readyAt: {
+            type: Date,
+            default: null,
+        },
+        outForDeliveryAt: {
+            type: Date,
+            default: null,
+        },
+        deliveredAt: {
+            type: Date,
+            default: null,
+        },
+        rejectedAt: {
+            type: Date,
+            default: null,
+        },
+        rejectReason: {
+            type: String,
+            default: "",
+            trim: true,
+        },
+        rejectedBy: {
+            type: String,
+            enum: ["", "owner", "kitchen"],
+            default: "",
+        },
         cancelledAt: {
             type: Date,
             default: null,

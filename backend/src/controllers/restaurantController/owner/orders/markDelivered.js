@@ -1,0 +1,78 @@
+import {
+    assertOwnerDomain,
+    getFrontendDomainFromRequest,
+} from "../../../../utils/restaurantUtils/findManageableStaff.js";
+import { findOwnerOrderOrError } from "../../../../utils/restaurantUtils/orderActionAccess.js";
+import notifyKitchenStatusChange from "../../../../utils/restaurantUtils/notifyKitchenStatus.js";
+
+/**
+ * Final step: out_for_delivery → delivered
+ * Payload optional: { note: "" }
+ */
+const markDelivered = async (req, res) => {
+    try {
+        const domainCheck = assertOwnerDomain(
+            req.owner,
+            getFrontendDomainFromRequest(req)
+        );
+
+        if (domainCheck.error) {
+            return res.status(domainCheck.error.status).json({
+                success: false,
+                message: domainCheck.error.message,
+            });
+        }
+
+        const orderId = req.params.orderId || req.params.id;
+        const found = await findOwnerOrderOrError(req, orderId);
+
+        if (found.error) {
+            return res.status(found.error.status).json({
+                success: false,
+                message: found.error.message,
+            });
+        }
+
+        const { order } = found;
+
+        if (order.status !== "out_for_delivery") {
+            return res.status(400).json({
+                success: false,
+                message: `Only out_for_delivery orders can be marked delivered. Current status: ${order.status}`,
+            });
+        }
+
+        const note = String(req.body?.note || "").trim();
+        const now = new Date();
+
+        order.status = "delivered";
+        order.deliveredAt = now;
+        order.statusHistory = [
+            ...(order.statusHistory || []),
+            {
+                status: "delivered",
+                note: note || "Order delivered to customer",
+                at: now,
+            },
+        ];
+
+        await order.save();
+
+        const result = await notifyKitchenStatusChange({ order, note });
+
+        return res.status(200).json({
+            success: true,
+            message: "Order delivered successfully",
+            nextStep: "completed",
+            order: result?.formattedOrder,
+        });
+    } catch (error) {
+        console.error("Mark delivered error:", error);
+        return res.status(500).json({
+            success: false,
+            message: error.message || "Failed to mark delivered",
+        });
+    }
+};
+
+export default markDelivered;
