@@ -5,6 +5,37 @@ import Staff from "../models/restaurantModels/staff.js";
 import Customer from "../models/restaurantModels/customer.js";
 import RevokedOwnerToken from "../models/restaurantModels/revokedOwnerToken.js";
 import { getOwnerTokenKey } from "../utils/tenantUtils/ownerAuthToken.js";
+import { hasRestaurantSidebarPath } from "../utils/restaurantUtils/hasSidebarButton.js";
+
+const canAccessKitchen = (session) => {
+    if (!session) return false;
+    if (session.accountType === "owner") return true;
+    if (session.canAccessKitchen === true) return true;
+    if (/chef|cook|kitchen/i.test(session.roleName || "")) return true;
+    return hasRestaurantSidebarPath(
+        { allowedSidebar: session.allowedSidebar || [], accountType: "staff" },
+        "operations",
+        "kitchendisplay"
+    );
+};
+
+const canAccessDelivery = (session) => {
+    if (!session) return false;
+    if (session.accountType === "owner") return true;
+    if (session.canAccessDelivery === true) return true;
+    if (/rider|delivery|driver|courier/i.test(session.roleName || "")) {
+        return true;
+    }
+    const account = {
+        allowedSidebar: session.allowedSidebar || [],
+        accountType: "staff",
+    };
+    return (
+        hasRestaurantSidebarPath(account, "operations", "opsdelivery") ||
+        hasRestaurantSidebarPath(account, "delivery") ||
+        hasRestaurantSidebarPath(account, "delivery", "deliveryriders")
+    );
+};
 
 let io = null;
 
@@ -14,6 +45,9 @@ const branchRoom = (merchantId, branchId) =>
 const kitchenRoom = (merchantId) => `merchant:${String(merchantId)}:kitchen`;
 const kitchenBranchRoom = (merchantId, branchId) =>
     `merchant:${String(merchantId)}:branch:${String(branchId)}:kitchen`;
+const deliveryRoom = (merchantId) => `merchant:${String(merchantId)}:delivery`;
+const deliveryBranchRoom = (merchantId, branchId) =>
+    `merchant:${String(merchantId)}:branch:${String(branchId)}:delivery`;
 const staffRoom = (staffId) => `staff:${String(staffId)}`;
 const customerRoom = (customerId) => `customer:${String(customerId)}`;
 
@@ -121,7 +155,11 @@ const authenticateSocket = async (socket) => {
             throw new Error("Merchant account is inactive");
         }
 
-        return {
+        const allowedSidebar = Array.isArray(staff.allowedSidebar)
+            ? staff.allowedSidebar
+            : [];
+
+        const session = {
             accountType: "staff",
             merchantId: merchant._id,
             actorId: staff._id,
@@ -129,7 +167,13 @@ const authenticateSocket = async (socket) => {
             accessAllBranches: staff.accessAllBranches === true,
             branchIds: Array.isArray(staff.branchIds) ? staff.branchIds : [],
             roleName: staff.roleName || "",
+            allowedSidebar,
         };
+
+        session.canAccessKitchen = canAccessKitchen(session);
+        session.canAccessDelivery = canAccessDelivery(session);
+
+        return session;
     }
 
     const merchant = await Merchant.findById(
@@ -151,6 +195,9 @@ const authenticateSocket = async (socket) => {
         accessAllBranches: true,
         branchIds: [],
         roleName: "owner",
+        allowedSidebar: [],
+        canAccessKitchen: true,
+        canAccessDelivery: true,
     };
 };
 
@@ -191,14 +238,24 @@ const initRestaurantSocket = (httpServer) => {
             return;
         }
 
-        // Owner / staff dashboard + kitchen
+        // Owner / staff dashboard
         const room = merchantRoom(session.merchantId);
         socket.join(room);
-        socket.join(kitchenRoom(session.merchantId));
 
-        // Personal staff room — for chef-assigned order notifications
+        // Personal staff room — only assigned chef/rider notifications
         if (session.accountType === "staff" && session.staffId) {
             socket.join(staffRoom(session.staffId));
+        }
+
+        // Open kitchen/delivery rooms ONLY if permission/role allows
+        const kitchenAllowed = canAccessKitchen(session);
+        const deliveryAllowed = canAccessDelivery(session);
+
+        if (kitchenAllowed) {
+            socket.join(kitchenRoom(session.merchantId));
+        }
+        if (deliveryAllowed) {
+            socket.join(deliveryRoom(session.merchantId));
         }
 
         if (
@@ -208,7 +265,12 @@ const initRestaurantSocket = (httpServer) => {
         ) {
             session.branchIds.forEach((id) => {
                 socket.join(branchRoom(session.merchantId, id));
-                socket.join(kitchenBranchRoom(session.merchantId, id));
+                if (kitchenAllowed) {
+                    socket.join(kitchenBranchRoom(session.merchantId, id));
+                }
+                if (deliveryAllowed) {
+                    socket.join(deliveryBranchRoom(session.merchantId, id));
+                }
             });
         }
 
@@ -218,7 +280,14 @@ const initRestaurantSocket = (httpServer) => {
             merchantId: session.merchantId,
             staffId: session.staffId || null,
             room,
-            kitchenRoom: kitchenRoom(session.merchantId),
+            canAccessKitchen: kitchenAllowed,
+            canAccessDelivery: deliveryAllowed,
+            kitchenRoom: kitchenAllowed
+                ? kitchenRoom(session.merchantId)
+                : null,
+            deliveryRoom: deliveryAllowed
+                ? deliveryRoom(session.merchantId)
+                : null,
             staffRoom: session.staffId ? staffRoom(session.staffId) : null,
         });
 
@@ -228,12 +297,39 @@ const initRestaurantSocket = (httpServer) => {
         });
 
         socket.on("kitchen:subscribe", () => {
+            if (!canAccessKitchen(session)) {
+                socket.emit("kitchen:subscribed", {
+                    success: false,
+                    message: "No kitchen permission",
+                });
+                return;
+            }
             socket.join(kitchenRoom(session.merchantId));
             if (session.staffId) {
                 socket.join(staffRoom(session.staffId));
             }
             socket.emit("kitchen:subscribed", {
+                success: true,
                 room: kitchenRoom(session.merchantId),
+                staffRoom: session.staffId ? staffRoom(session.staffId) : null,
+            });
+        });
+
+        socket.on("delivery:subscribe", () => {
+            if (!canAccessDelivery(session)) {
+                socket.emit("delivery:subscribed", {
+                    success: false,
+                    message: "No delivery permission",
+                });
+                return;
+            }
+            socket.join(deliveryRoom(session.merchantId));
+            if (session.staffId) {
+                socket.join(staffRoom(session.staffId));
+            }
+            socket.emit("delivery:subscribed", {
+                success: true,
+                room: deliveryRoom(session.merchantId),
                 staffRoom: session.staffId ? staffRoom(session.staffId) : null,
             });
         });
@@ -331,6 +427,48 @@ const emitOrderToKitchen = ({
     }
 };
 
+/**
+ * Delivery realtime:
+ * - If assignedRiderId → ONLY that rider gets order:delivery + bell sound
+ * - Else → all delivery room
+ */
+const emitOrderToDelivery = ({
+    merchantId,
+    branchId,
+    assignedRiderId = null,
+    payload,
+}) => {
+    if (!io || !merchantId) return;
+
+    const eventPayload = {
+        type: "delivery_order",
+        assignedRiderId: assignedRiderId || null,
+        ...payload,
+        emittedAt: new Date().toISOString(),
+    };
+
+    if (assignedRiderId) {
+        const room = staffRoom(assignedRiderId);
+        io.to(room).emit("order:delivery", eventPayload);
+        io.to(room).emit("notification:new", eventPayload);
+        return;
+    }
+
+    io.to(deliveryRoom(merchantId)).emit("order:delivery", eventPayload);
+    io.to(deliveryRoom(merchantId)).emit("notification:new", eventPayload);
+
+    if (branchId) {
+        io.to(deliveryBranchRoom(merchantId, branchId)).emit(
+            "order:delivery",
+            eventPayload
+        );
+        io.to(deliveryBranchRoom(merchantId, branchId)).emit(
+            "notification:new",
+            eventPayload
+        );
+    }
+};
+
 const emitOrderStatusToCustomer = ({ customerId, payload }) => {
     if (!io || !customerId) return;
 
@@ -349,11 +487,14 @@ export {
     emitNewOrderToOwner,
     emitOrderStatusToOwner,
     emitOrderToKitchen,
+    emitOrderToDelivery,
     emitOrderStatusToCustomer,
     merchantRoom,
     branchRoom,
     kitchenRoom,
     kitchenBranchRoom,
+    deliveryRoom,
+    deliveryBranchRoom,
     staffRoom,
     customerRoom,
 };

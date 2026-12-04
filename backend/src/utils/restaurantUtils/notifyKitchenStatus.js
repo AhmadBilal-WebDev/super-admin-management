@@ -6,6 +6,7 @@ import {
     emitOrderStatusToCustomer,
     emitOrderStatusToOwner,
     emitOrderToKitchen,
+    emitOrderToDelivery,
 } from "../../socket/restaurantSocket.js";
 
 /**
@@ -54,31 +55,24 @@ const STATUS_COPY = {
     },
     ready: {
         action: "order_ready",
-        ownerTitle: "Order ready",
-        ownerMessage: (n) => `Order ${n} is ready for delivery`,
+        ownerTitle: "Order ready in kitchen",
+        ownerMessage: (n) =>
+            `Order ${n} is ready in kitchen — chef must send it back to orders section`,
         customerTitle: "Order is ready",
         customerMessage: (n) => `Your order ${n} is ready`,
-        nextStep: "out_for_delivery",
+        nextStep: "kitchen_release",
         soundOwner: true,
         soundCustomer: true,
     },
-    out_for_delivery: {
-        action: "out_for_delivery",
-        ownerTitle: "Order out for delivery",
-        ownerMessage: (n) => `Order ${n} is out for delivery`,
-        customerTitle: "Order is on the way",
-        customerMessage: (n) => `Your order ${n} is out for delivery`,
-        nextStep: "delivered",
-        soundOwner: true,
-        soundCustomer: true,
-    },
-    delivered: {
-        action: "delivered",
-        ownerTitle: "Order delivered",
-        ownerMessage: (n) => `Order ${n} has been delivered`,
-        customerTitle: "Order delivered",
-        customerMessage: (n) => `Your order ${n} has been delivered`,
-        nextStep: "completed",
+    awaiting_delivery: {
+        action: "released_from_kitchen",
+        ownerTitle: "Order back in main section",
+        ownerMessage: (n) =>
+            `Order ${n} released from kitchen — assign rider / open delivery`,
+        customerTitle: "Preparing for delivery",
+        customerMessage: (n) =>
+            `Your order ${n} is ready and waiting for a rider`,
+        nextStep: "delivery_assign",
         soundOwner: true,
         soundCustomer: true,
     },
@@ -190,26 +184,69 @@ const notifyKitchenStatusChange = async ({
         },
     });
 
-    emitOrderToKitchen({
-        merchantId: order.merchantId,
-        branchId: order.branchId,
-        assignedChefId: order.assignedChefId || null,
-        payload: {
-            ...shared,
-            notificationId: ownerNotification._id,
-            title: copy.ownerTitle,
-            message: ownerMessage,
-            type: "kitchen_order_update",
+    // Still in kitchen flow → kitchen sockets (assigned chef only if assigned)
+    if (order.status !== "awaiting_delivery") {
+        emitOrderToKitchen({
+            merchantId: order.merchantId,
+            branchId: order.branchId,
             assignedChefId: order.assignedChefId || null,
-            assignedChefName: order.assignedChefName || "",
-            bell: {
-                show: true,
-                unreadIncrement: 1,
-                sound: copy.soundOwner,
+            payload: {
+                ...shared,
+                notificationId: ownerNotification._id,
+                title: copy.ownerTitle,
+                message: ownerMessage,
+                type: "kitchen_order_update",
+                assignedChefId: order.assignedChefId || null,
+                assignedChefName: order.assignedChefName || "",
+                bell: {
+                    show: true,
+                    unreadIncrement: 1,
+                    sound: copy.soundOwner,
+                },
+                createdAt: ownerNotification.createdAt,
             },
-            createdAt: ownerNotification.createdAt,
-        },
-    });
+        });
+    } else {
+        // Released to main section → notify kitchen (chef free) + open delivery zone
+        emitOrderToKitchen({
+            merchantId: order.merchantId,
+            branchId: order.branchId,
+            assignedChefId: order.assignedChefId || null,
+            payload: {
+                ...shared,
+                notificationId: ownerNotification._id,
+                title: "Order left kitchen",
+                message: `Order ${orderNumber} moved to main orders — you are available`,
+                type: "kitchen_order_update",
+                chefAvailable: true,
+                bell: {
+                    show: true,
+                    unreadIncrement: 1,
+                    sound: true,
+                },
+                createdAt: ownerNotification.createdAt,
+            },
+        });
+
+        emitOrderToDelivery({
+            merchantId: order.merchantId,
+            branchId: order.branchId,
+            assignedRiderId: null,
+            payload: {
+                ...shared,
+                notificationId: ownerNotification._id,
+                title: "Order waiting for rider",
+                message: `Order ${orderNumber} is awaiting delivery assignment`,
+                type: "delivery_order",
+                bell: {
+                    show: true,
+                    unreadIncrement: 1,
+                    sound: true,
+                },
+                createdAt: ownerNotification.createdAt,
+            },
+        });
+    }
 
     emitOrderStatusToCustomer({
         customerId: order.customerId,

@@ -205,6 +205,8 @@ const orderSchema = new mongoose.Schema(
                 "preparing",
                 "packing",
                 "ready",
+                "awaiting_delivery",
+                "delivery_assigned",
                 "out_for_delivery",
                 "delivered",
                 "completed",
@@ -273,6 +275,31 @@ const orderSchema = new mongoose.Schema(
             type: Date,
             default: null,
         },
+        // Chef sent ready order back to main/orders section
+        releasedFromKitchenAt: {
+            type: Date,
+            default: null,
+        },
+        // Optional: assign to a specific rider after kitchen release
+        assignedRiderId: {
+            type: mongoose.Schema.Types.ObjectId,
+            ref: "restaurantstaff",
+            default: null,
+            index: true,
+        },
+        assignedRiderName: {
+            type: String,
+            default: "",
+            trim: true,
+        },
+        riderAssignedAt: {
+            type: Date,
+            default: null,
+        },
+        deliveryAssignedAt: {
+            type: Date,
+            default: null,
+        },
         outForDeliveryAt: {
             type: Date,
             default: null,
@@ -292,7 +319,7 @@ const orderSchema = new mongoose.Schema(
         },
         rejectedBy: {
             type: String,
-            enum: ["", "owner", "kitchen"],
+            enum: ["", "owner", "kitchen", "rider"],
             default: "",
         },
         cancelledAt: {

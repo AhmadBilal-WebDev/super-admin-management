@@ -54,9 +54,14 @@ import kitchenRejectOrder from "../../controllers/restaurantController/owner/ord
 import kitchenStartPreparing from "../../controllers/restaurantController/owner/orders/kitchenStartPreparing.js";
 import kitchenMarkReady from "../../controllers/restaurantController/owner/orders/kitchenMarkReady.js";
 import kitchenMoveToPacking from "../../controllers/restaurantController/owner/orders/kitchenMoveToPacking.js";
-import markOutForDelivery from "../../controllers/restaurantController/owner/orders/markOutForDelivery.js";
+import kitchenReleaseOrder from "../../controllers/restaurantController/owner/orders/kitchenReleaseOrder.js";
 import markDelivered from "../../controllers/restaurantController/owner/orders/markDelivered.js";
 import getKitchenChefs from "../../controllers/restaurantController/owner/orders/getKitchenChefs.js";
+import getDeliveryRiders from "../../controllers/restaurantController/owner/orders/getDeliveryRiders.js";
+import getDeliveryOrders from "../../controllers/restaurantController/owner/orders/getDeliveryOrders.js";
+import assignDelivery from "../../controllers/restaurantController/owner/orders/assignDelivery.js";
+import riderAcceptOrder from "../../controllers/restaurantController/owner/orders/riderAcceptOrder.js";
+import riderRejectOrder from "../../controllers/restaurantController/owner/orders/riderRejectOrder.js";
 import getOwnerNotifications from "../../controllers/restaurantController/owner/notifications/getOwnerNotifications.js";
 import markNotificationRead from "../../controllers/restaurantController/owner/notifications/markNotificationRead.js";
 import markAllNotificationsRead from "../../controllers/restaurantController/owner/notifications/markAllNotificationsRead.js";
@@ -190,7 +195,9 @@ router.delete("/deals/:id", restaurantAuthMiddleware, deleteDeal);
 // Orders — owner dashboard (customer orders)
 router.get("/orders", restaurantAuthMiddleware, getOwnerOrders);
 router.get("/orders/chefs", restaurantAuthMiddleware, getKitchenChefs);
+router.get("/orders/riders", restaurantAuthMiddleware, getDeliveryRiders);
 router.get("/orders/kitchen", restaurantAuthMiddleware, getKitchenOrders);
+router.get("/orders/delivery", restaurantAuthMiddleware, getDeliveryOrders);
 router.put(
     "/orders/:orderId/confirm",
     restaurantAuthMiddleware,
@@ -227,9 +234,24 @@ router.put(
     kitchenMarkReady
 );
 router.put(
-    "/orders/:orderId/delivery",
+    "/orders/:orderId/kitchen/release",
     restaurantAuthMiddleware,
-    markOutForDelivery
+    kitchenReleaseOrder
+);
+router.put(
+    "/orders/:orderId/delivery/assign",
+    restaurantAuthMiddleware,
+    assignDelivery
+);
+router.put(
+    "/orders/:orderId/delivery/accept",
+    restaurantAuthMiddleware,
+    riderAcceptOrder
+);
+router.put(
+    "/orders/:orderId/delivery/reject",
+    restaurantAuthMiddleware,
+    riderRejectOrder
 );
 router.put(
     "/orders/:orderId/delivered",

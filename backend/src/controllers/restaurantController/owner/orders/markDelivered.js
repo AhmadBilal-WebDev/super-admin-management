@@ -2,12 +2,14 @@ import {
     assertOwnerDomain,
     getFrontendDomainFromRequest,
 } from "../../../../utils/restaurantUtils/findManageableStaff.js";
-import { findOwnerOrderOrError } from "../../../../utils/restaurantUtils/orderActionAccess.js";
-import notifyKitchenStatusChange from "../../../../utils/restaurantUtils/notifyKitchenStatus.js";
+import {
+    findOwnerOrderOrError,
+    assertAssignedRiderAccess,
+} from "../../../../utils/restaurantUtils/orderActionAccess.js";
+import notifyDeliveryStatusChange from "../../../../utils/restaurantUtils/notifyDeliveryStatus.js";
 
 /**
  * Final step: out_for_delivery → delivered
- * Payload optional: { note: "" }
  */
 const markDelivered = async (req, res) => {
     try {
@@ -33,7 +35,19 @@ const markDelivered = async (req, res) => {
             });
         }
 
-        const { order } = found;
+        const { order, actor, accountType } = found;
+
+        const riderAccess = assertAssignedRiderAccess(
+            actor,
+            accountType,
+            order
+        );
+        if (riderAccess.error) {
+            return res.status(riderAccess.error.status).json({
+                success: false,
+                message: riderAccess.error.message,
+            });
+        }
 
         if (order.status !== "out_for_delivery") {
             return res.status(400).json({
@@ -58,7 +72,7 @@ const markDelivered = async (req, res) => {
 
         await order.save();
 
-        const result = await notifyKitchenStatusChange({ order, note });
+        const result = await notifyDeliveryStatusChange({ order, note });
 
         return res.status(200).json({
             success: true,

@@ -78,8 +78,31 @@ const assertAssignedChefAccess = (actor, accountType, order) => {
     };
 };
 
+/**
+ * If order is assigned to a rider, only that rider (or owner) can act on delivery steps.
+ */
+const assertAssignedRiderAccess = (actor, accountType, order) => {
+    if (!order.assignedRiderId) return {};
+    if (accountType === "owner") return {};
+
+    if (
+        accountType === "staff" &&
+        String(actor._id) === String(order.assignedRiderId)
+    ) {
+        return {};
+    }
+
+    return {
+        error: {
+            status: 403,
+            message: `This order is assigned to ${order.assignedRiderName || "another rider"}`,
+        },
+    };
+};
+
 export {
     assertOrderBranchAccess,
     findOwnerOrderOrError,
     assertAssignedChefAccess,
+    assertAssignedRiderAccess,
 };

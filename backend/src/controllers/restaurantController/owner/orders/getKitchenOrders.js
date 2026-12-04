@@ -28,6 +28,7 @@ const getKitchenOrders = async (req, res) => {
             });
         }
 
+        // ready stays in kitchen until chef releases to main orders
         const allowedKitchenStatuses = [
             "confirmed",
             "kitchen_accepted",

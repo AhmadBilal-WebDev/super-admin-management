@@ -73,9 +73,10 @@ const kitchenMarkReady = async (req, res) => {
 
         return res.status(200).json({
             success: true,
-            message: "Order marked ready — next is delivery",
-            nextStep: "out_for_delivery",
-            nextApi: "PUT /api/restaurant/orders/:orderId/delivery",
+            message:
+                "Order marked ready in kitchen. Send it back to main orders section when ready to assign rider",
+            nextStep: "kitchen_release",
+            nextApi: "PUT /api/restaurant/orders/:orderId/kitchen/release",
             order: result?.formattedOrder,
         });
     } catch (error) {
