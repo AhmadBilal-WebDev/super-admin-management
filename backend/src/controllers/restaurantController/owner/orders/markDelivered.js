@@ -7,9 +7,11 @@ import {
     assertAssignedRiderAccess,
 } from "../../../../utils/restaurantUtils/orderActionAccess.js";
 import notifyDeliveryStatusChange from "../../../../utils/restaurantUtils/notifyDeliveryStatus.js";
+import { stopDeliveryTracking } from "../../../../utils/restaurantUtils/deliveryTracking.js";
 
 /**
  * Final step: out_for_delivery → delivered
+ * Stops live map tracking for rider + customer.
  */
 const markDelivered = async (req, res) => {
     try {
@@ -72,13 +74,20 @@ const markDelivered = async (req, res) => {
 
         await order.save();
 
-        const result = await notifyDeliveryStatusChange({ order, note });
+        const tracking = await stopDeliveryTracking(order);
+
+        const result = await notifyDeliveryStatusChange({
+            order,
+            note,
+            extra: { tracking },
+        });
 
         return res.status(200).json({
             success: true,
             message: "Order delivered successfully",
             nextStep: "completed",
             order: result?.formattedOrder,
+            tracking,
         });
     } catch (error) {
         console.error("Mark delivered error:", error);

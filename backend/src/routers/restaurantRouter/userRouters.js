@@ -16,6 +16,7 @@ import getPublicProducts from "../../controllers/restaurantController/catalog/ge
 import placeOrder from "../../controllers/restaurantController/user/orders/placeOrder.js";
 import getMyOrders from "../../controllers/restaurantController/user/orders/getMyOrders.js";
 import getOrderById from "../../controllers/restaurantController/user/orders/getOrderById.js";
+import getCustomerDeliveryTracking from "../../controllers/restaurantController/user/orders/getCustomerDeliveryTracking.js";
 import getCart from "../../controllers/restaurantController/user/cart/getCart.js";
 import syncCart from "../../controllers/restaurantController/user/cart/syncCart.js";
 import upsertCartItem from "../../controllers/restaurantController/user/cart/upsertCartItem.js";
@@ -79,6 +80,11 @@ router.post("/checkout", userAuthMiddleware, checkout);
 // Orders — customer auth required
 router.post("/orders", userAuthMiddleware, placeOrder);
 router.get("/orders", userAuthMiddleware, getMyOrders);
+router.get(
+    "/orders/:orderId/tracking",
+    userAuthMiddleware,
+    getCustomerDeliveryTracking
+);
 router.get("/orders/:orderId", userAuthMiddleware, getOrderById);
 
 // Bell notifications — customer site (web + mobile)

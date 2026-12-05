@@ -7,10 +7,15 @@ import {
     assertAssignedRiderAccess,
 } from "../../../../utils/restaurantUtils/orderActionAccess.js";
 import notifyDeliveryStatusChange from "../../../../utils/restaurantUtils/notifyDeliveryStatus.js";
+import { startDeliveryTracking } from "../../../../utils/restaurantUtils/deliveryTracking.js";
 
 /**
  * Rider accepts delivery zone order → out_for_delivery
  * From: delivery_assigned → out_for_delivery
+ * Starts free live map tracking (Socket.IO + cached OSRM route).
+ *
+ * Optional body: latitude, longitude, heading, speed, accuracy
+ * (seed rider pin + first route immediately)
  */
 const riderAcceptOrder = async (req, res) => {
     try {
@@ -83,14 +88,30 @@ const riderAcceptOrder = async (req, res) => {
 
         await order.save();
 
-        const result = await notifyDeliveryStatusChange({ order, note });
+        const tracking = await startDeliveryTracking(order, {
+            latitude: req.body?.latitude ?? req.body?.lat,
+            longitude: req.body?.longitude ?? req.body?.lng ?? req.body?.lon,
+            heading: req.body?.heading,
+            speed: req.body?.speed,
+            accuracy: req.body?.accuracy,
+        });
+
+        const result = await notifyDeliveryStatusChange({
+            order,
+            note,
+            extra: { tracking },
+        });
 
         return res.status(200).json({
             success: true,
             message: "Rider accepted — order out for delivery",
             nextStep: "delivered",
             nextApi: "PUT /api/restaurant/orders/:orderId/delivered",
+            trackingApi: "GET /api/restaurant/orders/:orderId/tracking",
+            locationApi:
+                "PUT /api/restaurant/orders/:orderId/tracking/location (fallback; prefer socket delivery:location)",
             order: result?.formattedOrder,
+            tracking,
         });
     } catch (error) {
         console.error("Rider accept order error:", error);

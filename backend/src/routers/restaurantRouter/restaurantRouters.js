@@ -62,6 +62,8 @@ import getDeliveryOrders from "../../controllers/restaurantController/owner/orde
 import assignDelivery from "../../controllers/restaurantController/owner/orders/assignDelivery.js";
 import riderAcceptOrder from "../../controllers/restaurantController/owner/orders/riderAcceptOrder.js";
 import riderRejectOrder from "../../controllers/restaurantController/owner/orders/riderRejectOrder.js";
+import getDeliveryTracking from "../../controllers/restaurantController/owner/orders/getDeliveryTracking.js";
+import updateDeliveryLocation from "../../controllers/restaurantController/owner/orders/updateDeliveryLocation.js";
 import getOwnerNotifications from "../../controllers/restaurantController/owner/notifications/getOwnerNotifications.js";
 import markNotificationRead from "../../controllers/restaurantController/owner/notifications/markNotificationRead.js";
 import markAllNotificationsRead from "../../controllers/restaurantController/owner/notifications/markAllNotificationsRead.js";
@@ -257,6 +259,16 @@ router.put(
     "/orders/:orderId/delivered",
     restaurantAuthMiddleware,
     markDelivered
+);
+router.get(
+    "/orders/:orderId/tracking",
+    restaurantAuthMiddleware,
+    getDeliveryTracking
+);
+router.put(
+    "/orders/:orderId/tracking/location",
+    restaurantAuthMiddleware,
+    updateDeliveryLocation
 );
 
 // Bell notifications — owner dashboard (web + mobile)

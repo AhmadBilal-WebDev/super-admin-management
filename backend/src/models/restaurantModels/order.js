@@ -304,6 +304,57 @@ const orderSchema = new mongoose.Schema(
             type: Date,
             default: null,
         },
+        // Live delivery tracking (rider GPS + cached free OSRM route)
+        trackingActive: {
+            type: Boolean,
+            default: false,
+            index: true,
+        },
+        pickupLatitude: {
+            type: String,
+            default: "",
+            trim: true,
+        },
+        pickupLongitude: {
+            type: String,
+            default: "",
+            trim: true,
+        },
+        riderLocation: {
+            latitude: { type: Number, default: null },
+            longitude: { type: Number, default: null },
+            heading: { type: Number, default: null },
+            speed: { type: Number, default: null },
+            accuracy: { type: Number, default: null },
+            updatedAt: { type: Date, default: null },
+        },
+        deliveryRoute: {
+            provider: { type: String, default: "", trim: true },
+            distanceMeters: { type: Number, default: null, min: 0 },
+            durationSeconds: { type: Number, default: null, min: 0 },
+            coordinates: {
+                type: [
+                    {
+                        latitude: { type: Number, required: true },
+                        longitude: { type: Number, required: true },
+                    },
+                ],
+                default: [],
+            },
+            fromLatitude: { type: Number, default: null },
+            fromLongitude: { type: Number, default: null },
+            toLatitude: { type: Number, default: null },
+            toLongitude: { type: Number, default: null },
+            fetchedAt: { type: Date, default: null },
+        },
+        trackingStartedAt: {
+            type: Date,
+            default: null,
+        },
+        trackingEndedAt: {
+            type: Date,
+            default: null,
+        },
         deliveredAt: {
             type: Date,
             default: null,

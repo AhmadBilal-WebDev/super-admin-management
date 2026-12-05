@@ -50,6 +50,7 @@ const deliveryBranchRoom = (merchantId, branchId) =>
     `merchant:${String(merchantId)}:branch:${String(branchId)}:delivery`;
 const staffRoom = (staffId) => `staff:${String(staffId)}`;
 const customerRoom = (customerId) => `customer:${String(customerId)}`;
+const orderTrackingRoom = (orderId) => `order:${String(orderId)}:tracking`;
 
 const getTokenFromHandshake = (socket) => {
     const authToken = socket.handshake?.auth?.token;
@@ -225,9 +226,84 @@ const initRestaurantSocket = (httpServer) => {
     io.on("connection", (socket) => {
         const session = socket.data.session;
 
+        const bindDeliveryTrackingHandlers = () => {
+            socket.on("delivery:tracking:subscribe", async (data, ack) => {
+                try {
+                    const {
+                        handleTrackingSubscribe,
+                    } = await import(
+                        "../utils/restaurantUtils/deliveryTracking.js"
+                    );
+                    const result = await handleTrackingSubscribe(session, data);
+                    if (result.success && result.join) {
+                        socket.join(result.join);
+                    }
+                    const response = {
+                        success: result.success,
+                        message: result.message,
+                        room: result.room,
+                        tracking: result.tracking,
+                    };
+                    socket.emit("delivery:tracking:subscribed", response);
+                    if (typeof ack === "function") ack(response);
+                } catch (error) {
+                    const response = {
+                        success: false,
+                        message: error.message || "Failed to subscribe tracking",
+                    };
+                    socket.emit("delivery:tracking:subscribed", response);
+                    if (typeof ack === "function") ack(response);
+                }
+            });
+
+            socket.on("delivery:tracking:unsubscribe", (data, ack) => {
+                const orderId = data?.orderId || data?.id;
+                if (orderId) {
+                    socket.leave(orderTrackingRoom(orderId));
+                }
+                const response = { success: true, orderId: orderId || null };
+                socket.emit("delivery:tracking:unsubscribed", response);
+                if (typeof ack === "function") ack(response);
+            });
+
+            socket.on("delivery:location", async (data, ack) => {
+                try {
+                    if (
+                        session.accountType !== "staff" &&
+                        session.accountType !== "owner"
+                    ) {
+                        const response = {
+                            success: false,
+                            message: "Only rider/owner can publish location",
+                        };
+                        if (typeof ack === "function") ack(response);
+                        return;
+                    }
+
+                    const {
+                        handleRiderLocationSocket,
+                    } = await import(
+                        "../utils/restaurantUtils/deliveryTracking.js"
+                    );
+                    const result = await handleRiderLocationSocket(
+                        session,
+                        data
+                    );
+                    if (typeof ack === "function") ack(result);
+                } catch (error) {
+                    const response = {
+                        success: false,
+                        message: error.message || "Failed to update location",
+                    };
+                    if (typeof ack === "function") ack(response);
+                }
+            });
+        };
+
         if (session.accountType === "customer") {
             const room = customerRoom(session.customerId);
             socket.join(room);
+            bindDeliveryTrackingHandlers();
             socket.emit("socket:ready", {
                 success: true,
                 accountType: "customer",
@@ -333,6 +409,8 @@ const initRestaurantSocket = (httpServer) => {
                 staffRoom: session.staffId ? staffRoom(session.staffId) : null,
             });
         });
+
+        bindDeliveryTrackingHandlers();
 
         socket.on("disconnect", () => {
             // no-op
@@ -481,6 +559,40 @@ const emitOrderStatusToCustomer = ({ customerId, payload }) => {
     io.to(customerRoom(customerId)).emit("notification:new", eventPayload);
 };
 
+/**
+ * Live delivery map updates — order room + customer + assigned rider.
+ * Lightweight: no bell / notification spam.
+ */
+const emitDeliveryTracking = ({ order, event = "delivery:tracking", payload }) => {
+    if (!io || !order?._id) return;
+
+    const eventPayload = {
+        ...payload,
+        orderId: order._id,
+        orderNumber: order.orderNumber,
+        status: order.status,
+        emittedAt: new Date().toISOString(),
+    };
+
+    io.to(orderTrackingRoom(order._id)).emit(event, eventPayload);
+
+    if (order.customerId) {
+        io.to(customerRoom(order.customerId)).emit(event, eventPayload);
+    }
+
+    if (order.assignedRiderId) {
+        io.to(staffRoom(order.assignedRiderId)).emit(event, eventPayload);
+    }
+};
+
+const emitDeliveryTrackingEnded = ({ order, payload }) => {
+    emitDeliveryTracking({
+        order,
+        event: "delivery:tracking:ended",
+        payload,
+    });
+};
+
 export {
     initRestaurantSocket,
     getIO,
@@ -489,6 +601,8 @@ export {
     emitOrderToKitchen,
     emitOrderToDelivery,
     emitOrderStatusToCustomer,
+    emitDeliveryTracking,
+    emitDeliveryTrackingEnded,
     merchantRoom,
     branchRoom,
     kitchenRoom,
@@ -497,6 +611,7 @@ export {
     deliveryBranchRoom,
     staffRoom,
     customerRoom,
+    orderTrackingRoom,
 };
 
 export default initRestaurantSocket;

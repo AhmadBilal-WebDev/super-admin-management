@@ -91,6 +91,46 @@ const formatOrder = (order, liveCustomer = null) => ({
     riderAssignedAt: order.riderAssignedAt || null,
     deliveryAssignedAt: order.deliveryAssignedAt || null,
     outForDeliveryAt: order.outForDeliveryAt || null,
+    trackingActive: order.trackingActive === true,
+    pickupLatitude: order.pickupLatitude || "",
+    pickupLongitude: order.pickupLongitude || "",
+    riderLocation:
+        order.riderLocation?.latitude != null &&
+        order.riderLocation?.longitude != null
+            ? {
+                  latitude: order.riderLocation.latitude,
+                  longitude: order.riderLocation.longitude,
+                  heading: order.riderLocation.heading ?? null,
+                  speed: order.riderLocation.speed ?? null,
+                  accuracy: order.riderLocation.accuracy ?? null,
+                  updatedAt: order.riderLocation.updatedAt || null,
+              }
+            : null,
+    deliveryRoute:
+        Array.isArray(order.deliveryRoute?.coordinates) &&
+        order.deliveryRoute.coordinates.length > 0
+            ? {
+                  provider: order.deliveryRoute.provider || "osrm",
+                  distanceMeters: order.deliveryRoute.distanceMeters ?? null,
+                  durationSeconds: order.deliveryRoute.durationSeconds ?? null,
+                  etaMinutes:
+                      order.deliveryRoute.durationSeconds != null
+                          ? Math.max(
+                                1,
+                                Math.round(
+                                    order.deliveryRoute.durationSeconds / 60
+                                )
+                            )
+                          : null,
+                  coordinates: order.deliveryRoute.coordinates.map((p) => ({
+                      latitude: p.latitude,
+                      longitude: p.longitude,
+                  })),
+                  fetchedAt: order.deliveryRoute.fetchedAt || null,
+              }
+            : null,
+    trackingStartedAt: order.trackingStartedAt || null,
+    trackingEndedAt: order.trackingEndedAt || null,
     deliveredAt: order.deliveredAt || null,
     rejectedAt: order.rejectedAt || null,
     rejectReason: order.rejectReason || "",
