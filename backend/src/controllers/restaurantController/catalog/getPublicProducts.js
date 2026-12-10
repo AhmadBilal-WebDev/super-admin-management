@@ -5,7 +5,9 @@ import findMerchantByDomain from "../../../utils/restaurantUtils/findMerchantByD
 import {
     resolveBranchForMerchant,
     buildBranchVisibilityFilter,
+    getMerchantBranches,
 } from "../../../utils/restaurantUtils/catalogScope.js";
+import { loadCatalogCreatorProfiles } from "../../../utils/restaurantUtils/catalogCreatorMeta.js";
 
 const pickValue = (...values) => {
     for (const value of values) {
@@ -142,20 +144,29 @@ const getPublicProducts = async (req, res) => {
             categories.map((category) => [String(category._id), category])
         );
 
+        const creatorsMap = await loadCatalogCreatorProfiles(products);
+        const merchantBranches = await getMerchantBranches(merchant._id);
+        const liveAllBranches = { branches: merchantBranches };
+
         return res.status(200).json({
             success: true,
             message: "Products fetched successfully",
             count: products.length,
             frontendDomainUrl: merchant.frontendDomainUrl,
-            branch: {
-                id: branch._id,
-                name: branch.name,
-                branchCode: branch.branchCode,
-            },
+            branch: [
+                {
+                    id: branch._id,
+                    name: branch.name,
+                    slug: branch.slug || "",
+                    branchCode: branch.branchCode || "",
+                },
+            ],
             products: products.map((product) =>
                 formatProduct(
                     product,
-                    categoryMap.get(String(product.categoryId))
+                    categoryMap.get(String(product.categoryId)),
+                    creatorsMap,
+                    liveAllBranches
                 )
             ),
         });

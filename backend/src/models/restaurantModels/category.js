@@ -20,6 +20,16 @@ const categorySchema = new mongoose.Schema(
             default: null,
             index: true,
         },
+        // Populated for showAllBranches (all ids) and single-branch ([one id])
+        branchIds: {
+            type: [
+                {
+                    type: mongoose.Schema.Types.ObjectId,
+                    ref: "branch",
+                },
+            ],
+            default: [],
+        },
         branchName: {
             type: [String],
             default: [],

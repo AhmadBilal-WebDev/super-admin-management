@@ -67,10 +67,19 @@ import updateDeliveryLocation from "../../controllers/restaurantController/owner
 import getOwnerNotifications from "../../controllers/restaurantController/owner/notifications/getOwnerNotifications.js";
 import markNotificationRead from "../../controllers/restaurantController/owner/notifications/markNotificationRead.js";
 import markAllNotificationsRead from "../../controllers/restaurantController/owner/notifications/markAllNotificationsRead.js";
+import getRestaurantOverview from "../../controllers/restaurantController/owner/getRestaurantOverview.js";
 
 const router = express.Router();
 
 router.get("/sidebar-buttons", restaurantAuthMiddleware, getSidebarButtons);
+
+// Dashboard overview — permission filtered (orders/income/kitchen/delivery)
+router.get("/overview", restaurantAuthMiddleware, getRestaurantOverview);
+router.get(
+    "/dashboard/overview",
+    restaurantAuthMiddleware,
+    getRestaurantOverview
+);
 
 // Profile / branches / logout — owner + staff
 router.get("/owner/profile", restaurantAuthMiddleware, getOwnerProfile);

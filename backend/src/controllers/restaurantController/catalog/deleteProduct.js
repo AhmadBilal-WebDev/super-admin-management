@@ -6,6 +6,7 @@ import { removeProductFromCategory } from "../../../utils/restaurantUtils/syncCa
 import {
     assertCatalogPermission,
     getCatalogActor,
+    getMerchantBranches,
 } from "../../../utils/restaurantUtils/catalogScope.js";
 import {
     assertOwnerDomain,
@@ -57,7 +58,10 @@ const deleteProduct = async (req, res) => {
         const categoryId = product.categoryId;
         const productId = product._id;
         const category = await Category.findById(categoryId);
-        const deleted = formatProduct(product, category);
+        const merchantBranches = await getMerchantBranches(owner._id);
+        const deleted = formatProduct(product, category, null, {
+            branches: merchantBranches,
+        });
 
         await product.deleteOne();
         await removeProductFromCategory(categoryId, productId);
@@ -73,18 +77,9 @@ const deleteProduct = async (req, res) => {
             }
         }
 
-        const updatedCategory = categoryId
-            ? await Category.findById(categoryId)
-            : null;
-
         return res.status(200).json({
             success: true,
             message: "Product deleted successfully",
-            categoryProducts: (updatedCategory?.products || []).map((item) => ({
-                productId: item.productId,
-                name: item.name,
-                sku: item.sku || "",
-            })),
             product: deleted,
         });
     } catch (error) {

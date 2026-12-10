@@ -6,7 +6,10 @@ import {
     parseBoolean,
     resolveCatalogWriteScope,
 } from "../../../utils/restaurantUtils/catalogScope.js";
-import { buildCatalogCreatorMeta } from "../../../utils/restaurantUtils/catalogCreatorMeta.js";
+import {
+    buildCatalogCreatorMeta,
+    loadCatalogCreatorProfiles,
+} from "../../../utils/restaurantUtils/catalogCreatorMeta.js";
 import {
     normalizeCatalogTags,
     mergeTagsWithFlags,
@@ -113,6 +116,7 @@ const createCategory = async (req, res) => {
             merchantId: scope.owner._id,
             bussinessId: scope.owner.bussinessId,
             branchId: scope.branchId,
+            branchIds: Array.isArray(scope.branchIds) ? scope.branchIds : [],
             branchName: scope.branchName,
             showAllBranches: scope.showAllBranches,
             name: trimmedName,
@@ -126,20 +130,22 @@ const createCategory = async (req, res) => {
             ...buildCatalogCreatorMeta(scope),
         });
 
+        const creatorsMap = await loadCatalogCreatorProfiles([category]);
+
         return res.status(201).json({
             success: true,
             message: "Category created successfully",
             frontendDomainUrl: scope.owner.frontendDomainUrl,
-            branch: scope.branch
-                ? {
-                      id: scope.branch._id,
-                      name: scope.branch.name,
-                      branchCode: scope.branch.branchCode,
-                  }
-                : null,
-            branchName: scope.branchName,
-            showAllBranches: scope.showAllBranches,
-            category: formatCategory(category),
+            category: formatCategory(
+                category,
+                null,
+                {
+                    branches: scope.branches || [],
+                    branchIds: scope.branchIds || [],
+                    branchNames: scope.branchName || [],
+                },
+                creatorsMap
+            ),
         });
     } catch (error) {
         if (error?.code === 11000) {

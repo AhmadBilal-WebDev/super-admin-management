@@ -4,6 +4,10 @@ import {
     resolveBranchForMerchant,
     buildBranchVisibilityFilter,
 } from "./catalogScope.js";
+import {
+    resolvePricing,
+    assertProductPurchasable,
+} from "./productPricing.js";
 
 const roundMoney = (value) => Math.round((Number(value) || 0) * 100) / 100;
 
@@ -22,25 +26,18 @@ const productAvailableForBranch = (product, branch) => {
 
 const resolveUnitPrice = (product, variant) => {
     if (variant) {
-        if (
-            variant.discountPrice !== undefined &&
-            variant.discountPrice !== null &&
-            Number(variant.discountPrice) >= 0
-        ) {
-            return Number(variant.discountPrice);
-        }
-        return Number(variant.price) || 0;
+        return resolvePricing({
+            price: variant.price,
+            discount: variant.discount,
+            discountPercent: variant.discountPercent,
+        }).finalPrice;
     }
 
-    if (
-        product.discountPrice !== undefined &&
-        product.discountPrice !== null &&
-        Number(product.discountPrice) >= 0
-    ) {
-        return Number(product.discountPrice);
-    }
-
-    return Number(product.price) || 0;
+    return resolvePricing({
+        price: product.price,
+        discount: product.discount,
+        discountPercent: product.discountPercent,
+    }).finalPrice;
 };
 
 const normalizeAddonKey = (addons = []) =>
@@ -209,10 +206,9 @@ const buildSingleCartLine = (product, raw = {}, index = 0) => {
         };
     }
 
-    if (product.availabilityStatus !== "available") {
-        return {
-            error: `${product.name} is ${String(product.availabilityStatus || "unavailable").replaceAll("_", " ")}`,
-        };
+    const purchasable = assertProductPurchasable(product);
+    if (!purchasable.ok) {
+        return { error: purchasable.message };
     }
 
     const variantId = raw.variantId || raw.variant?.variantId || null;
@@ -244,12 +240,22 @@ const buildSingleCartLine = (product, raw = {}, index = 0) => {
     }
 
     const unitPrice = resolveUnitPrice(product, variant);
-    const basePrice = variant
-        ? Number(variant.price) || 0
-        : Number(product.price) || 0;
-    const discountPrice = variant
-        ? variant.discountPrice ?? null
-        : product.discountPrice ?? null;
+    const linePricing = variant
+        ? resolvePricing({
+              price: variant.price,
+              discount: variant.discount,
+              discountPercent: variant.discountPercent,
+          })
+        : resolvePricing({
+              price: product.price,
+              discount: product.discount,
+              discountPercent: product.discountPercent,
+          });
+    const basePrice = linePricing.price;
+    // Cart schema field: discounted unit price when deal is active
+    const discountPrice = linePricing.hasDiscount
+        ? linePricing.finalPrice
+        : null;
 
     const selectedAddons = [];
     let addonsTotal = 0;

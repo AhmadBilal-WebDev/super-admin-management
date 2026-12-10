@@ -17,6 +17,10 @@ import {
     recalculateCartTotals,
     roundMoney,
 } from "../../../../utils/restaurantUtils/cartLineBuilder.js";
+import {
+    resolvePricing,
+    assertProductPurchasable,
+} from "../../../../utils/restaurantUtils/productPricing.js";
 import notifyOwnerNewOrder from "../../../../utils/restaurantUtils/notifyOwnerNewOrder.js";
 
 const ORDER_MODES = ["delivery", "pickup", "dine_in"];
@@ -43,25 +47,18 @@ const productAvailableForBranch = (product, branch) => {
 
 const resolveUnitPrice = (product, variant) => {
     if (variant) {
-        if (
-            variant.discountPrice !== undefined &&
-            variant.discountPrice !== null &&
-            Number(variant.discountPrice) >= 0
-        ) {
-            return Number(variant.discountPrice);
-        }
-        return Number(variant.price) || 0;
+        return resolvePricing({
+            price: variant.price,
+            discount: variant.discount,
+            discountPercent: variant.discountPercent,
+        }).finalPrice;
     }
 
-    if (
-        product.discountPrice !== undefined &&
-        product.discountPrice !== null &&
-        Number(product.discountPrice) >= 0
-    ) {
-        return Number(product.discountPrice);
-    }
-
-    return Number(product.price) || 0;
+    return resolvePricing({
+        price: product.price,
+        discount: product.discount,
+        discountPercent: product.discountPercent,
+    }).finalPrice;
 };
 
 const clearCartAfterOrder = async (cart) => {
@@ -517,10 +514,11 @@ const placeOrder = async (req, res) => {
                 });
             }
 
-            if (product.availabilityStatus !== "available") {
+            const purchasable = assertProductPurchasable(product);
+            if (!purchasable.ok) {
                 return res.status(400).json({
                     success: false,
-                    message: `${product.name} is ${product.availabilityStatus.replaceAll("_", " ")}`,
+                    message: purchasable.message,
                 });
             }
 
@@ -541,12 +539,21 @@ const placeOrder = async (req, res) => {
             }
 
             const unitPrice = resolveUnitPrice(product, variant);
-            const basePrice = variant
-                ? Number(variant.price) || 0
-                : Number(product.price) || 0;
-            const discountPrice = variant
-                ? variant.discountPrice ?? null
-                : product.discountPrice ?? null;
+            const linePricing = variant
+                ? resolvePricing({
+                      price: variant.price,
+                      discount: variant.discount,
+                      discountPercent: variant.discountPercent,
+                  })
+                : resolvePricing({
+                      price: product.price,
+                      discount: product.discount,
+                      discountPercent: product.discountPercent,
+                  });
+            const basePrice = linePricing.price;
+            const discountPrice = linePricing.hasDiscount
+                ? linePricing.finalPrice
+                : null;
 
             const selectedAddons = [];
             let addonsTotal = 0;

@@ -9,14 +9,19 @@ import {
     parseJsonField,
     resolveCatalogWriteScope,
     getMerchantBranchNames,
+    getMerchantBranches,
     normalizeBranchNameList,
 } from "../../../utils/restaurantUtils/catalogScope.js";
-import { buildCatalogCreatorMeta } from "../../../utils/restaurantUtils/catalogCreatorMeta.js";
+import {
+    buildCatalogCreatorMeta,
+    loadCatalogCreatorProfiles,
+} from "../../../utils/restaurantUtils/catalogCreatorMeta.js";
 import {
     normalizeCatalogTags,
     mergeTagsWithFlags,
     syncFlagsFromTags,
 } from "../../../constants/restaurantConstant/catalogTags.js";
+import { resolvePricing } from "../../../utils/restaurantUtils/productPricing.js";
 
 const VALID_DAYS = [
     "monday",
@@ -41,26 +46,23 @@ const normalizeVariants = (raw) => {
             throw new Error(`Invalid price for variant "${name}"`);
         }
 
-        const discountPrice =
-            variant?.discountPrice === undefined ||
-            variant?.discountPrice === null ||
-            variant?.discountPrice === ""
-                ? null
-                : Number(variant.discountPrice);
+        const pricing = resolvePricing({
+            price,
+            discount: variant?.discount,
+            discountPercent: variant?.discountPercent,
+            discountPrice: variant?.discountPrice,
+        });
 
-        if (
-            discountPrice !== null &&
-            (Number.isNaN(discountPrice) || discountPrice < 0)
-        ) {
-            throw new Error(`Invalid discount price for variant "${name}"`);
+        if (pricing.error) {
+            throw new Error(`${pricing.error} for variant "${name}"`);
         }
 
         return {
             name,
             size: String(variant?.size || "").trim(),
             portion: String(variant?.portion || "").trim(),
-            price,
-            discountPrice,
+            price: pricing.price,
+            discount: pricing.discount,
             sku: variant?.sku ? String(variant.sku).trim().toUpperCase() : "",
             isActive: parseBoolean(variant?.isActive, true),
         };
@@ -162,11 +164,10 @@ const createProduct = async (req, res) => {
             categoryId,
             description,
             sku,
-            costPrice,
             price,
-            sellingPrice,
+            discount,
+            discountPercent,
             discountPrice,
-            tax,
             availabilityStatus,
             availableFrom,
             availableTo,
@@ -201,14 +202,17 @@ const createProduct = async (req, res) => {
             });
         }
 
-        const selling = Number(
-            sellingPrice !== undefined ? sellingPrice : price
-        );
+        const pricing = resolvePricing({
+            price,
+            discount,
+            discountPercent,
+            discountPrice,
+        });
 
-        if (Number.isNaN(selling) || selling < 0) {
+        if (pricing.error) {
             return res.status(400).json({
                 success: false,
-                message: "Valid selling price is required",
+                message: pricing.error,
             });
         }
 
@@ -304,45 +308,63 @@ const createProduct = async (req, res) => {
             });
         }
 
-        const existingSku = await Product.findOne({
+        const sameSkuProducts = await Product.find({
             merchantId: scope.owner._id,
             sku: normalizedSku,
-            showAllBranches: productShowAll,
-            branchId: productBranchId,
-        });
+        }).sort({ createdAt: 1 });
 
-        if (existingSku) {
+        const alreadyAllBranchSku = sameSkuProducts.find(
+            (item) => item.showAllBranches === true
+        );
+
+        const conflictBranches = sameSkuProducts.map((item) => ({
+            productId: item._id,
+            name: item.name,
+            showAllBranches: item.showAllBranches === true,
+            branchId: item.branchId || null,
+            branchName: Array.isArray(item.branchName)
+                ? item.branchName
+                : item.branchName
+                  ? [item.branchName]
+                  : [],
+        }));
+
+        // SKU already on all-branches → cannot create another (single or all)
+        if (alreadyAllBranchSku) {
             return res.status(409).json({
                 success: false,
-                message: "SKU already exists for this branch scope",
+                message:
+                    "SKU already exists on all branches. Change SKU or update that product",
+                productId: alreadyAllBranchSku._id,
+                conflicts: conflictBranches,
             });
         }
 
-        const existingSlug = await Product.findOne({
-            merchantId: scope.owner._id,
-            slug: normalizedSlug,
-            showAllBranches: productShowAll,
-            branchId: productBranchId,
-        });
-
-        if (existingSlug) {
-            return res.status(409).json({
-                success: false,
-                message: "Product slug already exists for this branch scope",
-            });
-        }
-
-        let normalizedDiscount = null;
-        if (
-            discountPrice !== undefined &&
-            discountPrice !== null &&
-            discountPrice !== ""
-        ) {
-            normalizedDiscount = Number(discountPrice);
-            if (Number.isNaN(normalizedDiscount) || normalizedDiscount < 0) {
-                return res.status(400).json({
+        if (productShowAll === true) {
+            // All-branches create: same SKU on any single branch → block
+            if (sameSkuProducts.length > 0) {
+                return res.status(409).json({
                     success: false,
-                    message: "Invalid discount price",
+                    message:
+                        "SKU already exists on another branch. Change SKU before adding to all branches",
+                    conflicts: conflictBranches,
+                });
+            }
+        } else {
+            // Single-branch create: same SKU only blocked on SAME branch
+            // Different branches may share the same SKU (Renala SKU-1 + DHA SKU-1 OK)
+            const sameBranchSku = sameSkuProducts.find(
+                (item) =>
+                    item.showAllBranches !== true &&
+                    String(item.branchId || "") === String(productBranchId || "")
+            );
+
+            if (sameBranchSku) {
+                return res.status(409).json({
+                    success: false,
+                    message:
+                        "SKU already exists for this branch. Change SKU to create a new product",
+                    productId: sameBranchSku._id,
                 });
             }
         }
@@ -398,9 +420,7 @@ const createProduct = async (req, res) => {
                   ? Number(displayOrder)
                   : 0;
 
-        const product = await Product.create({
-            merchantId: scope.owner._id,
-            bussinessId: scope.owner.bussinessId,
+        const productFields = {
             branchId: productBranchId,
             branchName: productBranchName,
             showAllBranches: productShowAll,
@@ -411,13 +431,8 @@ const createProduct = async (req, res) => {
             description: description ? String(description).trim() : "",
             image: normalizeImageUrl(req.body.image || req.body.img),
             tags,
-            costPrice:
-                costPrice === undefined || costPrice === ""
-                    ? 0
-                    : Number(costPrice) || 0,
-            price: selling,
-            discountPrice: normalizedDiscount,
-            tax: tax === undefined || tax === "" ? 0 : Number(tax) || 0,
+            price: pricing.price,
+            discount: pricing.discount,
             variants,
             addons,
             availabilityStatus: synced.availabilityStatus || status,
@@ -446,31 +461,50 @@ const createProduct = async (req, res) => {
             isRecommended: synced.isRecommended,
             isActive: parseBoolean(req.body.isActive, true),
             displayOrder: Number.isNaN(sortValue) ? 0 : sortValue,
+        };
+
+        const existingSlug = await Product.findOne({
+            merchantId: scope.owner._id,
+            slug: normalizedSlug,
+            showAllBranches: productShowAll,
+            branchId: productBranchId,
+        });
+
+        if (existingSlug) {
+            return res.status(409).json({
+                success: false,
+                message: "Product slug already exists for this branch scope",
+            });
+        }
+
+        const product = await Product.create({
+            merchantId: scope.owner._id,
+            bussinessId: scope.owner.bussinessId,
+            ...productFields,
             ...buildCatalogCreatorMeta(scope),
         });
 
         await pushProductToCategory(category._id, product);
 
-        const updatedCategory = await Category.findById(category._id);
+        const responseCategory =
+            (await Category.findById(product.categoryId)) || category;
+        const creatorsMap = await loadCatalogCreatorProfiles([product]);
+        const merchantBranches = await getMerchantBranches(scope.owner._id);
+        const liveAllBranches = { branches: merchantBranches };
+        const formattedProduct = formatProduct(
+            product,
+            responseCategory,
+            creatorsMap,
+            liveAllBranches
+        );
 
         return res.status(201).json({
             success: true,
             message: "Product created successfully",
             frontendDomainUrl: scope.owner.frontendDomainUrl,
-            showAllBranches: productShowAll,
-            branchName: productBranchName,
-            branch: productShowAll
-                ? null
-                : {
-                      id: productBranchId,
-                      name: productBranchName[0] || "",
-                  },
-            categoryProducts: (updatedCategory?.products || []).map((item) => ({
-                productId: item.productId,
-                name: item.name,
-                sku: item.sku || "",
-            })),
-            product: formatProduct(product, updatedCategory || category),
+            showAllBranches: product.showAllBranches === true,
+            branch: formattedProduct.branch,
+            product: formattedProduct,
         });
     } catch (error) {
         if (error?.code === 11000) {

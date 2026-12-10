@@ -98,13 +98,23 @@ const normalizeBranchNameList = (value) => {
 };
 
 const getMerchantBranchNames = async (merchantId) => {
+    const branches = await getMerchantBranches(merchantId);
+    return branches.map((branch) => branch.name).filter(Boolean);
+};
+
+const formatCatalogBranchItem = (branch) => ({
+    id: branch._id || branch.id,
+    name: String(branch.name || "").trim(),
+    slug: String(branch.slug || "").trim(),
+    branchCode: String(branch.branchCode || "").trim(),
+});
+
+const getMerchantBranches = async (merchantId) => {
     const branches = await Branch.find({ merchantId })
-        .select("name")
+        .select("_id name slug branchCode")
         .sort({ name: 1 });
 
-    return branches
-        .map((branch) => String(branch.name || "").trim())
-        .filter(Boolean);
+    return branches.map(formatCatalogBranchItem);
 };
 
 const resolveBranchForMerchant = async (owner, { branchId, branchName } = {}) => {
@@ -192,9 +202,9 @@ const resolveCatalogWriteScope = async (req) => {
     );
 
     if (showAllBranches) {
-        const branchNames = await getMerchantBranchNames(owner._id);
+        const branches = await getMerchantBranches(owner._id);
 
-        if (!branchNames.length) {
+        if (!branches.length) {
             return {
                 error: {
                     status: 400,
@@ -212,7 +222,10 @@ const resolveCatalogWriteScope = async (req) => {
             showAllBranches: true,
             branch: null,
             branchId: null,
-            branchName: branchNames,
+            // All-branches: no single branchId; full lists for UI
+            branchIds: branches.map((b) => b.id),
+            branchName: branches.map((b) => b.name).filter(Boolean),
+            branches,
         };
     }
 
@@ -234,6 +247,8 @@ const resolveCatalogWriteScope = async (req) => {
         };
     }
 
+    const singleBranch = formatCatalogBranchItem(branchResult.branch);
+
     return {
         owner,
         account,
@@ -242,7 +257,9 @@ const resolveCatalogWriteScope = async (req) => {
         showAllBranches: false,
         branch: branchResult.branch,
         branchId: branchResult.branch._id,
+        branchIds: [branchResult.branch._id],
         branchName: normalizeBranchNameList(branchResult.branch.name),
+        branches: [singleBranch],
     };
 };
 
@@ -260,11 +277,14 @@ const resolveCatalogListScope = async (req) => {
 
     const showAllOnlyRaw = pickScopeField(req, "showAllBranches");
     let showAllOnly = null;
-    if (showAllOnlyRaw !== undefined) {
+    if (showAllOnlyRaw !== undefined && showAllOnlyRaw !== "") {
         showAllOnly = parseBoolean(showAllOnlyRaw, null);
     }
 
-    // showAllBranches=true → ignore branch filters, return all
+    const branchId = pickScopeField(req, "branchId");
+    const branchName = pickScopeField(req, "branchName");
+
+    // showAllBranches=true → all branches' categories (ignore branchId/name)
     if (showAllOnly === true) {
         return {
             owner,
@@ -276,8 +296,16 @@ const resolveCatalogListScope = async (req) => {
         };
     }
 
-    const branchId = pickScopeField(req, "branchId");
-    const branchName = pickScopeField(req, "branchName");
+    // showAllBranches=false → must pick one branch
+    if (showAllOnly === false && !branchId && !branchName) {
+        return {
+            error: {
+                status: 400,
+                message:
+                    "branchId or branchName is required when showAllBranches is false",
+            },
+        };
+    }
 
     let branch = null;
 
@@ -300,33 +328,53 @@ const resolveCatalogListScope = async (req) => {
         accountType,
         actorId,
         branch,
+        // null = no flag (all if no branch); false = specific branch mode
         showAllOnly,
     };
 };
 
-const buildBranchVisibilityFilter = ({ merchantId, branch, showAllOnly }) => {
+/**
+ * Specific branch GET:
+ * - category available if is branch array/id mein yeh branch ho
+ * - ya showAllBranches:true (all-branches save)
+ * Doosri branch-only categories nahi aati.
+ *
+ * @param {boolean} [opts.includeSharedAllBranches=true]
+ */
+const buildBranchVisibilityFilter = ({
+    merchantId,
+    branch,
+    showAllOnly,
+    includeSharedAllBranches = true,
+}) => {
     const filter = { merchantId };
 
-    // No branchName/branchId OR showAllBranches=true → all branches
+    // Query showAllBranches=true OR no branch → merchant ki saari categories
     if (showAllOnly === true || !branch) {
         return filter;
     }
 
     const branchName = String(branch.name || "").trim();
     const escapedName = branchName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const branchId = branch._id;
 
-    // Specific branch → all-branch items + this branch only
+    // Is branch pe available: id match / name in array / branchIds / (optional) shared flag
+    const availableOnThisBranch = [
+        { branchId },
+        { branchIds: branchId },
+        ...(branchName
+            ? [{ branchName: new RegExp(`^${escapedName}$`, "i") }]
+            : []),
+    ];
+
+    if (includeSharedAllBranches === false) {
+        filter.$or = availableOnThisBranch;
+        return filter;
+    }
+
     filter.$or = [
         { showAllBranches: true },
-        { showAllBranches: false, branchId: branch._id },
-        ...(branchName
-            ? [
-                  {
-                      showAllBranches: false,
-                      branchName: new RegExp(`^${escapedName}$`, "i"),
-                  },
-              ]
-            : []),
+        ...availableOnThisBranch,
     ];
     return filter;
 };
@@ -338,6 +386,8 @@ export {
     assertCatalogPermission,
     normalizeBranchNameList,
     getMerchantBranchNames,
+    getMerchantBranches,
+    formatCatalogBranchItem,
     resolveBranchForMerchant,
     resolveCatalogWriteScope,
     resolveCatalogListScope,

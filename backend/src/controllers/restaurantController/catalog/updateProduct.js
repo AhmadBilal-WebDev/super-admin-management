@@ -8,6 +8,7 @@ import {
     parseBoolean,
     getCatalogActor,
     getMerchantBranchNames,
+    getMerchantBranches,
     normalizeBranchNameList,
     resolveCatalogWriteScope,
 } from "../../../utils/restaurantUtils/catalogScope.js";
@@ -28,7 +29,13 @@ import {
     normalizeDays,
     normalizeAllergens,
 } from "./createProduct.js";
+import { loadCatalogCreatorProfiles } from "../../../utils/restaurantUtils/catalogCreatorMeta.js";
+import { resolvePricing } from "../../../utils/restaurantUtils/productPricing.js";
 
+/**
+ * PUT product — same fields / pricing / branch rules as POST create.
+ * Only sent fields are updated (partial update supported).
+ */
 const updateProduct = async (req, res) => {
     try {
         const { account, owner } = getCatalogActor(req);
@@ -70,12 +77,18 @@ const updateProduct = async (req, res) => {
             });
         }
 
+        const body = req.body || {};
         const update = {};
+        let expanded = false;
+        let narrowed = false;
+        let expandedFromBranchIds = [];
+
+        // ── Category (same rules as create) ───────────────────────────
         let category = await Category.findById(product.categoryId);
 
-        if (req.body.categoryId !== undefined) {
+        if (body.categoryId !== undefined) {
             const nextCategory = await Category.findOne({
-                _id: req.body.categoryId,
+                _id: body.categoryId,
                 merchantId: owner._id,
             });
 
@@ -86,13 +99,107 @@ const updateProduct = async (req, res) => {
                 });
             }
 
-            const categoryIsPublic = nextCategory.showAllBranches === true;
+            category = nextCategory;
+            update.categoryId = nextCategory._id;
+        }
 
-            if (!categoryIsPublic) {
-                if (
-                    product.showAllBranches === true ||
-                    parseBoolean(req.body.showAllBranches, false)
-                ) {
+        if (!category) {
+            return res.status(404).json({
+                success: false,
+                message: "Category not found for this restaurant",
+            });
+        }
+
+        // ── Branch scope (same as create when scope fields sent) ─────
+        const scopeFieldsSent =
+            body.showAllBranches !== undefined ||
+            body.branchId !== undefined ||
+            body.branchName !== undefined;
+
+        if (scopeFieldsSent) {
+            const scope = await resolveCatalogWriteScope(req);
+
+            if (scope.error) {
+                return res.status(scope.error.status).json({
+                    success: false,
+                    message: scope.error.message,
+                });
+            }
+
+            let productShowAll = false;
+            let productBranchId = scope.branchId;
+            let productBranchName = normalizeBranchNameList(scope.branchName);
+
+            if (category.showAllBranches === true) {
+                if (scope.showAllBranches === true) {
+                    productShowAll = true;
+                    productBranchId = null;
+                    productBranchName = await getMerchantBranchNames(owner._id);
+
+                    if (!productBranchName.length) {
+                        productBranchName = normalizeBranchNameList(
+                            category.branchName
+                        );
+                    }
+
+                    if (productBranchName.length) {
+                        await Category.updateOne(
+                            { _id: category._id },
+                            { $set: { branchName: productBranchName } }
+                        );
+                    }
+                } else {
+                    if (!scope.branchId) {
+                        return res.status(400).json({
+                            success: false,
+                            message:
+                                "Branch is required when product is not for all branches",
+                        });
+                    }
+
+                    productShowAll = false;
+                    productBranchId = scope.branchId;
+                    productBranchName = normalizeBranchNameList(
+                        scope.branchName
+                    );
+                }
+            } else {
+                if (scope.showAllBranches === true) {
+                    return res.status(400).json({
+                        success: false,
+                        message:
+                            "Category is not enabled for all branches. Product cannot be shown in all branches",
+                    });
+                }
+
+                const categoryVisible =
+                    String(category.branchId) === String(scope.branchId);
+
+                if (!categoryVisible) {
+                    return res.status(400).json({
+                        success: false,
+                        message:
+                            "Selected category is not available for this branch",
+                    });
+                }
+
+                productShowAll = false;
+                productBranchId = category.branchId;
+                productBranchName = normalizeBranchNameList(
+                    category.branchName?.length
+                        ? category.branchName
+                        : scope.branchName
+                );
+            }
+
+            update.showAllBranches = productShowAll;
+            update.branchId = productBranchId;
+            update.branchName = productBranchName;
+        } else if (update.categoryId !== undefined) {
+            // Category changed but no explicit branch fields:
+            // branch-only category → force product onto that category branch
+            if (category.showAllBranches !== true) {
+                if (product.showAllBranches === true) {
                     return res.status(400).json({
                         success: false,
                         message:
@@ -101,157 +208,87 @@ const updateProduct = async (req, res) => {
                 }
 
                 update.showAllBranches = false;
-                update.branchId = nextCategory.branchId;
+                update.branchId = category.branchId;
                 update.branchName = normalizeBranchNameList(
-                    nextCategory.branchName
+                    category.branchName
                 );
             }
-            // Public category: keep current product branch scope unless body changes it
-
-            update.categoryId = nextCategory._id;
-            category = nextCategory;
         }
 
-        if (
-            req.body.showAllBranches !== undefined &&
-            update.showAllBranches === undefined
-        ) {
-            const wantsAll = parseBoolean(req.body.showAllBranches, false);
-            const parent =
-                category || (await Category.findById(product.categoryId));
-
-            if (wantsAll && parent?.showAllBranches !== true) {
-                return res.status(400).json({
-                    success: false,
-                    message:
-                        "Category is not enabled for all branches. Product cannot be shown in all branches",
-                });
-            }
-
-            if (wantsAll) {
-                const branchNames = await getMerchantBranchNames(owner._id);
-                update.showAllBranches = true;
-                update.branchId = null;
-                update.branchName = branchNames;
-            } else {
-                const previousShowAll = req.body.showAllBranches;
-                req.body.showAllBranches = false;
-                const scope = await resolveCatalogWriteScope(req);
-                req.body.showAllBranches = previousShowAll;
-
-                if (scope.error) {
-                    return res.status(scope.error.status).json({
-                        success: false,
-                        message: scope.error.message,
-                    });
-                }
-
-                update.showAllBranches = false;
-                update.branchId = scope.branchId;
-                update.branchName = normalizeBranchNameList(scope.branchName);
-            }
-        }
-
-        if (req.body.name !== undefined) {
-            const trimmedName = String(req.body.name).trim();
-
+        // ── Core fields (same as create) ──────────────────────────────
+        if (body.name !== undefined) {
+            const trimmedName = String(body.name).trim();
             if (!trimmedName) {
                 return res.status(400).json({
                     success: false,
                     message: "Product name is required",
                 });
             }
-
             update.name = trimmedName;
-
-            if (req.body.slug === undefined) {
+            if (body.slug === undefined) {
                 update.slug = toBussinessSlug(trimmedName);
             }
         }
 
-        if (req.body.slug !== undefined) {
-            const normalizedSlug = toBussinessSlug(req.body.slug);
-
+        if (body.slug !== undefined) {
+            const normalizedSlug = toBussinessSlug(body.slug);
             if (!normalizedSlug) {
                 return res.status(400).json({
                     success: false,
                     message: "Invalid product slug",
                 });
             }
-
             update.slug = normalizedSlug;
         }
 
-        if (req.body.sku !== undefined) {
-            const normalizedSku = String(req.body.sku).trim().toUpperCase();
-
+        if (body.sku !== undefined) {
+            const normalizedSku = String(body.sku).trim().toUpperCase();
             if (!normalizedSku) {
                 return res.status(400).json({
                     success: false,
                     message: "SKU is required",
                 });
             }
-
             update.sku = normalizedSku;
         }
 
-        if (req.body.description !== undefined) {
-            update.description = String(req.body.description || "").trim();
+        if (body.description !== undefined) {
+            update.description = String(body.description || "").trim();
         }
 
+        // Pricing: price + discount% → finalPrice (same as create)
         if (
-            req.body.price !== undefined ||
-            req.body.sellingPrice !== undefined
+            body.price !== undefined ||
+            body.discount !== undefined ||
+            body.discountPercent !== undefined ||
+            body.discountPrice !== undefined
         ) {
-            const selling = Number(
-                req.body.sellingPrice !== undefined
-                    ? req.body.sellingPrice
-                    : req.body.price
-            );
+            const pricing = resolvePricing({
+                price:
+                    body.price !== undefined ? body.price : product.price,
+                discount:
+                    body.discount !== undefined
+                        ? body.discount
+                        : body.discountPercent !== undefined
+                          ? body.discountPercent
+                          : body.discountPrice !== undefined
+                            ? body.discountPrice
+                            : product.discount ?? 0,
+            });
 
-            if (Number.isNaN(selling) || selling < 0) {
+            if (pricing.error) {
                 return res.status(400).json({
                     success: false,
-                    message: "Valid selling price is required",
+                    message: pricing.error,
                 });
             }
 
-            update.price = selling;
+            update.price = pricing.price;
+            update.discount = pricing.discount;
         }
 
-        if (req.body.costPrice !== undefined) {
-            update.costPrice =
-                req.body.costPrice === "" ? 0 : Number(req.body.costPrice) || 0;
-        }
-
-        if (req.body.discountPrice !== undefined) {
-            if (
-                req.body.discountPrice === null ||
-                req.body.discountPrice === ""
-            ) {
-                update.discountPrice = null;
-            } else {
-                const discount = Number(req.body.discountPrice);
-                if (Number.isNaN(discount) || discount < 0) {
-                    return res.status(400).json({
-                        success: false,
-                        message: "Invalid discount price",
-                    });
-                }
-                update.discountPrice = discount;
-            }
-        }
-
-        if (req.body.tax !== undefined) {
-            update.tax =
-                req.body.tax === "" ? 0 : Number(req.body.tax) || 0;
-        }
-
-        if (req.body.availabilityStatus !== undefined) {
-            const status = String(req.body.availabilityStatus)
-                .trim()
-                .toLowerCase();
-
+        if (body.availabilityStatus !== undefined) {
+            const status = String(body.availabilityStatus).trim().toLowerCase();
             if (
                 !["available", "out_of_stock", "unavailable"].includes(status)
             ) {
@@ -261,84 +298,77 @@ const updateProduct = async (req, res) => {
                         "Availability status must be available, out_of_stock or unavailable",
                 });
             }
-
             update.availabilityStatus = status;
         }
 
-        if (req.body.availableFrom !== undefined) {
-            update.availableFrom = String(req.body.availableFrom || "").trim();
+        if (body.availableFrom !== undefined) {
+            update.availableFrom = String(body.availableFrom || "").trim();
         }
 
-        if (req.body.availableTo !== undefined) {
-            update.availableTo = String(req.body.availableTo || "").trim();
+        if (body.availableTo !== undefined) {
+            update.availableTo = String(body.availableTo || "").trim();
         }
 
-        if (req.body.stockQuantity !== undefined) {
+        if (body.stockQuantity !== undefined) {
             update.stockQuantity =
-                req.body.stockQuantity === ""
+                body.stockQuantity === ""
                     ? 0
-                    : Number(req.body.stockQuantity) || 0;
+                    : Number(body.stockQuantity) || 0;
         }
 
-        if (req.body.recipe !== undefined) {
-            update.recipe = String(req.body.recipe || "").trim();
+        if (body.recipe !== undefined) {
+            update.recipe = String(body.recipe || "").trim();
         }
 
-        if (req.body.calories !== undefined) {
+        if (body.calories !== undefined) {
             update.calories =
-                req.body.calories === "" || req.body.calories === null
+                body.calories === "" || body.calories === null
                     ? null
-                    : Number(req.body.calories);
+                    : Number(body.calories);
         }
 
-        if (req.body.preparationTime !== undefined) {
+        if (body.preparationTime !== undefined) {
             update.preparationTime =
-                req.body.preparationTime === "" ||
-                req.body.preparationTime === null
+                body.preparationTime === "" || body.preparationTime === null
                     ? null
-                    : Number(req.body.preparationTime);
+                    : Number(body.preparationTime);
         }
 
-        if (req.body.notes !== undefined) {
-            update.notes = String(req.body.notes || "").trim();
+        if (body.notes !== undefined) {
+            update.notes = String(body.notes || "").trim();
         }
 
-        if (req.body.isActive !== undefined) {
-            update.isActive = parseBoolean(req.body.isActive, product.isActive);
+        if (body.isActive !== undefined) {
+            update.isActive = parseBoolean(body.isActive, product.isActive);
         }
 
-        if (
-            req.body.sort !== undefined ||
-            req.body.displayOrder !== undefined
-        ) {
+        if (body.sort !== undefined || body.displayOrder !== undefined) {
             const sortValue = Number(
-                req.body.sort !== undefined
-                    ? req.body.sort
-                    : req.body.displayOrder
+                body.sort !== undefined ? body.sort : body.displayOrder
             );
             update.displayOrder = Number.isNaN(sortValue) ? 0 : sortValue;
         }
 
         try {
-            if (req.body.variants !== undefined) {
-                update.variants = normalizeVariants(req.body.variants);
+            if (body.variants !== undefined) {
+                update.variants = normalizeVariants(body.variants);
             }
-            if (req.body.addons !== undefined) {
-                update.addons = normalizeAddons(req.body.addons);
+            if (body.addons !== undefined) {
+                update.addons = normalizeAddons(body.addons);
             }
-            if (req.body.ingredients !== undefined) {
-                update.ingredients = normalizeIngredients(req.body.ingredients);
+            if (body.ingredients !== undefined) {
+                update.ingredients = normalizeIngredients(body.ingredients);
             }
-            if (req.body.image !== undefined || req.body.img !== undefined) {
+            if (body.image !== undefined || body.img !== undefined) {
                 update.image = normalizeImageUrl(
-                    req.body.image !== undefined ? req.body.image : req.body.img
+                    body.image !== undefined ? body.image : body.img
                 );
             }
-            if (req.body.availableDays !== undefined) {
-                update.availableDays = normalizeDays(req.body.availableDays);
+            if (body.availableDays !== undefined) {
+                update.availableDays = normalizeDays(body.availableDays);
             }
-            if (req.body.allergens !== undefined) {
-                update.allergens = normalizeAllergens(req.body.allergens);
+            if (body.allergens !== undefined) {
+                update.allergens = normalizeAllergens(body.allergens);
             }
         } catch (parseError) {
             return res.status(400).json({
@@ -347,60 +377,123 @@ const updateProduct = async (req, res) => {
             });
         }
 
-        const nextTags =
-            req.body.tags !== undefined
-                ? normalizeCatalogTags(req.body.tags)
-                : product.tags || [];
+        // Tags / flags (same merge as create)
+        if (
+            body.tags !== undefined ||
+            body.isFeatured !== undefined ||
+            body.isRecommended !== undefined ||
+            update.availabilityStatus !== undefined
+        ) {
+            const nextTags =
+                body.tags !== undefined
+                    ? normalizeCatalogTags(body.tags)
+                    : product.tags || [];
 
-        const tags = mergeTagsWithFlags({
-            tags: nextTags,
-            isFeatured:
-                req.body.isFeatured !== undefined
-                    ? parseBoolean(req.body.isFeatured, false)
-                    : product.isFeatured,
-            isRecommended:
-                req.body.isRecommended !== undefined
-                    ? parseBoolean(req.body.isRecommended, false)
-                    : product.isRecommended,
-            availabilityStatus:
-                update.availabilityStatus || product.availabilityStatus,
-        });
-        const synced = syncFlagsFromTags(tags);
+            const tags = mergeTagsWithFlags({
+                tags: nextTags,
+                isFeatured:
+                    body.isFeatured !== undefined
+                        ? parseBoolean(body.isFeatured, false)
+                        : product.isFeatured,
+                isRecommended:
+                    body.isRecommended !== undefined
+                        ? parseBoolean(body.isRecommended, false)
+                        : product.isRecommended,
+                availabilityStatus:
+                    update.availabilityStatus || product.availabilityStatus,
+            });
+            const synced = syncFlagsFromTags(tags);
 
-        update.tags = tags;
-        update.isFeatured = synced.isFeatured;
-        update.isRecommended = synced.isRecommended;
-        if (synced.availabilityStatus) {
-            update.availabilityStatus = synced.availabilityStatus;
+            update.tags = tags;
+            update.isFeatured = synced.isFeatured;
+            update.isRecommended = synced.isRecommended;
+            if (synced.availabilityStatus) {
+                update.availabilityStatus = synced.availabilityStatus;
+            }
         }
 
         const nextSku = update.sku || product.sku;
         const nextSlug = update.slug || product.slug;
         const nextShowAll =
             update.showAllBranches !== undefined
-                ? update.showAllBranches
-                : product.showAllBranches;
+                ? update.showAllBranches === true
+                : product.showAllBranches === true;
         const nextBranchId =
             update.branchId !== undefined ? update.branchId : product.branchId;
 
-        if (update.sku !== undefined || update.showAllBranches !== undefined) {
-            const existingSku = await Product.findOne({
-                _id: { $ne: product._id },
-                merchantId: owner._id,
-                sku: nextSku,
-                showAllBranches: nextShowAll,
-                branchId: nextBranchId,
-            });
+        const wasAll = product.showAllBranches === true;
+        const wasBranchId = product.branchId
+            ? String(product.branchId)
+            : null;
 
-            if (existingSku) {
+        const sameSkuOthers = await Product.find({
+            _id: { $ne: product._id },
+            merchantId: owner._id,
+            sku: nextSku,
+        });
+
+        const conflicts = sameSkuOthers.map((item) => ({
+            productId: item._id,
+            name: item.name,
+            showAllBranches: item.showAllBranches === true,
+            branchId: item.branchId || null,
+            branchName: Array.isArray(item.branchName)
+                ? item.branchName
+                : item.branchName
+                  ? [item.branchName]
+                  : [],
+        }));
+
+        const otherAllBranchSku = sameSkuOthers.find(
+            (item) => item.showAllBranches === true
+        );
+
+        // Moving THIS product to all branches while SKU exists on other singles → block
+        if (nextShowAll) {
+            if (sameSkuOthers.length > 0) {
                 return res.status(409).json({
                     success: false,
-                    message: "SKU already exists for this branch scope",
+                    message:
+                        "SKU already exists on another branch. Change SKU before moving to all branches",
+                    conflicts,
                 });
             }
+            if (!wasAll) expanded = true;
+        } else if (otherAllBranchSku) {
+            // Another product already owns this SKU on all-branches
+            return res.status(409).json({
+                success: false,
+                message:
+                    "SKU already exists on all branches. Change SKU or edit that product",
+                productId: otherAllBranchSku._id,
+                conflicts,
+            });
+        } else {
+            // Single-branch update / Renala → DHA:
+            // same SKU on a DIFFERENT branch is OK; only same target branch blocks
+            const sameBranchSku = sameSkuOthers.find(
+                (item) =>
+                    item.showAllBranches !== true &&
+                    String(item.branchId || "") === String(nextBranchId || "")
+            );
+
+            if (sameBranchSku) {
+                return res.status(409).json({
+                    success: false,
+                    message:
+                        "SKU already exists for this branch. Change SKU",
+                    productId: sameBranchSku._id,
+                });
+            }
+
+            if (wasAll) narrowed = true;
         }
 
-        if (update.slug !== undefined || update.showAllBranches !== undefined) {
+        if (
+            update.slug !== undefined ||
+            update.showAllBranches !== undefined ||
+            update.branchId !== undefined
+        ) {
             const existingSlug = await Product.findOne({
                 _id: { $ne: product._id },
                 merchantId: owner._id,
@@ -410,12 +503,16 @@ const updateProduct = async (req, res) => {
             });
 
             if (existingSlug) {
-                return res.status(409).json({
-                    success: false,
-                    message: "Product slug already exists for this branch scope",
-                });
+                update.slug = `${nextSlug}-${String(product._id).slice(-6)}`;
             }
         }
+
+        const branchMoved =
+            !nextShowAll &&
+            !wasAll &&
+            wasBranchId &&
+            nextBranchId &&
+            wasBranchId !== String(nextBranchId);
 
         const previousCategoryId = product.categoryId;
 
@@ -428,18 +525,37 @@ const updateProduct = async (req, res) => {
             product,
         });
 
-        const updatedCategory = await Category.findById(product.categoryId);
+        const responseCategory =
+            (await Category.findById(product.categoryId)) || category;
+        const merchantBranches = await getMerchantBranches(owner._id);
+        const liveAllBranches = { branches: merchantBranches };
+        const formattedProduct = formatProduct(
+            product,
+            responseCategory,
+            await loadCatalogCreatorProfiles([product]),
+            liveAllBranches
+        );
+
+        let message = "Product updated successfully";
+        if (expanded) {
+            message = "Product moved to all branches";
+        } else if (narrowed) {
+            message = "Product moved from all branches to selected branch";
+        } else if (branchMoved) {
+            message = "Product moved to selected branch";
+        }
 
         return res.status(200).json({
             success: true,
-            message: "Product updated successfully",
+            message,
             frontendDomainUrl: owner.frontendDomainUrl,
-            categoryProducts: (updatedCategory?.products || []).map((item) => ({
-                productId: item.productId,
-                name: item.name,
-                sku: item.sku || "",
-            })),
-            product: formatProduct(product, updatedCategory || category),
+            showAllBranches: product.showAllBranches === true,
+            expanded,
+            narrowed,
+            branchMoved,
+            expandedFromBranchIds,
+            branch: formattedProduct.branch,
+            product: formattedProduct,
         });
     } catch (error) {
         if (error?.code === 11000) {

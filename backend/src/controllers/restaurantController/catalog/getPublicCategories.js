@@ -7,6 +7,8 @@ import {
     parseBoolean,
     resolveBranchForMerchant,
     buildBranchVisibilityFilter,
+    getMerchantBranches,
+    formatCatalogBranchItem,
 } from "../../../utils/restaurantUtils/catalogScope.js";
 
 const pickValue = (...values) => {
@@ -138,31 +140,44 @@ const getPublicCategories = async (req, res) => {
                 createdAt: -1,
             });
 
+            const merchantBranchesForProducts = await getMerchantBranches(
+                merchant._id
+            );
+            const productLiveBranches = {
+                branches: merchantBranchesForProducts,
+            };
+
             productsByCategory = products.reduce((map, product) => {
                 const key = String(product.categoryId);
                 const list = map.get(key) || [];
-                list.push(formatProduct(product));
+                list.push(
+                    formatProduct(product, null, null, productLiveBranches)
+                );
                 map.set(key, list);
                 return map;
             }, new Map());
         }
+
+        const merchantBranches = await getMerchantBranches(merchant._id);
+        const liveAllBranches = {
+            branches: merchantBranches,
+            branchIds: merchantBranches.map((b) => b.id),
+            branchNames: merchantBranches.map((b) => b.name).filter(Boolean),
+        };
 
         return res.status(200).json({
             success: true,
             message: "Categories fetched successfully",
             count: categories.length,
             frontendDomainUrl: merchant.frontendDomainUrl,
-            branch: {
-                id: branch._id,
-                name: branch.name,
-                branchCode: branch.branchCode,
-            },
+            branch: [formatCatalogBranchItem(branch)],
             categories: categories.map((category) =>
                 formatCategory(
                     category,
                     includeProducts
                         ? productsByCategory.get(String(category._id)) || []
-                        : null
+                        : null,
+                    liveAllBranches
                 )
             ),
         });

@@ -7,6 +7,7 @@ import {
     parseBoolean,
     getCatalogActor,
     resolveCatalogWriteScope,
+    getMerchantBranches,
 } from "../../../utils/restaurantUtils/catalogScope.js";
 import {
     assertOwnerDomain,
@@ -153,6 +154,9 @@ const updateCategory = async (req, res) => {
 
             update.showAllBranches = scope.showAllBranches;
             update.branchId = scope.branchId;
+            update.branchIds = Array.isArray(scope.branchIds)
+                ? scope.branchIds
+                : [];
             update.branchName = scope.branchName;
         }
 
@@ -232,10 +236,16 @@ const updateCategory = async (req, res) => {
             }
         }
 
+        const merchantBranches = await getMerchantBranches(owner._id);
+
         return res.status(200).json({
             success: true,
             message: "Category updated successfully",
-            category: formatCategory(updated),
+            category: formatCategory(updated, null, {
+                branches: merchantBranches,
+                branchIds: merchantBranches.map((b) => b.id),
+                branchNames: merchantBranches.map((b) => b.name).filter(Boolean),
+            }),
         });
     } catch (error) {
         if (error?.code === 11000) {

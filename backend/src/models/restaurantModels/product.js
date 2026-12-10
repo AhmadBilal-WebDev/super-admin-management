@@ -6,7 +6,11 @@ const variantSchema = new mongoose.Schema(
         size: { type: String, default: "", trim: true },
         portion: { type: String, default: "", trim: true },
         price: { type: Number, required: true, min: 0 },
-        discountPrice: { type: Number, default: null, min: 0 },
+        // Percent off (0–100). finalPrice = price - price*discount/100
+        discount: { type: Number, default: 0, min: 0, max: 100 },
+        // Legacy fields (ignored by API)
+        sellingPrice: { type: Number, default: null, min: 0, select: false },
+        discountPrice: { type: Number, default: null, min: 0, select: false },
         sku: { type: String, default: "", trim: true },
         isActive: { type: Boolean, default: true },
     },
@@ -102,25 +106,44 @@ const productSchema = new mongoose.Schema(
             default: [],
             index: true,
         },
+        // Kept for old docs; ignored in create/update/format APIs
         costPrice: {
             type: Number,
             default: 0,
             min: 0,
+            select: false,
         },
+        // Base / list price
         price: {
             type: Number,
             required: true,
             min: 0,
         },
+        // Percent off (0–100). Example: price 499 + discount 10 → finalPrice 449.1
+        discount: {
+            type: Number,
+            default: 0,
+            min: 0,
+            max: 100,
+        },
+        // Legacy fields (ignored by create/update/format APIs)
+        sellingPrice: {
+            type: Number,
+            default: null,
+            min: 0,
+            select: false,
+        },
         discountPrice: {
             type: Number,
             default: null,
             min: 0,
+            select: false,
         },
         tax: {
             type: Number,
             default: 0,
             min: 0,
+            select: false,
         },
         variants: {
             type: [variantSchema],

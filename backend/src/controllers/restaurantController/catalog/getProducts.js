@@ -6,8 +6,10 @@ import {
     parseBoolean,
     resolveCatalogListScope,
     buildBranchVisibilityFilter,
+    getMerchantBranches,
 } from "../../../utils/restaurantUtils/catalogScope.js";
 import { getCatalogTagCatalog } from "../../../constants/restaurantConstant/catalogTags.js";
+import { loadCatalogCreatorProfiles } from "../../../utils/restaurantUtils/catalogCreatorMeta.js";
 
 const getProducts = async (req, res) => {
     try {
@@ -96,23 +98,31 @@ const getProducts = async (req, res) => {
             categories.map((category) => [String(category._id), category])
         );
 
+        const creatorsMap = await loadCatalogCreatorProfiles(products);
+        const merchantBranches = await getMerchantBranches(scope.owner._id);
+        const liveAllBranches = { branches: merchantBranches };
+
         return res.status(200).json({
             success: true,
             message: "Products fetched successfully",
             count: products.length,
             frontendDomainUrl: scope.owner.frontendDomainUrl,
             branch: scope.branch
-                ? {
-                      id: scope.branch._id,
-                      name: scope.branch.name,
-                      branchCode: scope.branch.branchCode,
-                  }
-                : null,
-            // availableTags: getCatalogTagCatalog(),
+                ? [
+                      {
+                          id: scope.branch._id,
+                          name: scope.branch.name,
+                          slug: scope.branch.slug || "",
+                          branchCode: scope.branch.branchCode || "",
+                      },
+                  ]
+                : merchantBranches,
             products: products.map((product) =>
                 formatProduct(
                     product,
-                    categoryMap.get(String(product.categoryId))
+                    categoryMap.get(String(product.categoryId)),
+                    creatorsMap,
+                    liveAllBranches
                 )
             ),
         });
