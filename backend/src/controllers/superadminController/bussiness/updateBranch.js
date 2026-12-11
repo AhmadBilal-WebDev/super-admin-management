@@ -6,9 +6,11 @@ import findBranch from "../../../utils/superadminUtils/findBranch.js";
 import hasSidebarButton from "../../../utils/superadminUtils/hasSidebarButton.js";
 import toBussinessSlug from "../../../utils/superadminUtils/toBussinessSlug.js";
 import normalizeBranchCoordinates from "../../../utils/superadminUtils/normalizeBranchCoordinates.js";
+import {
+    isValidEmail,
+    resolveBranchBody,
+} from "../../../utils/superadminUtils/branchPayload.js";
 import { getSidebarForUser } from "../../../constants/superadminConstants/sidebarCatalog.js";
-
-const isValidEmail = (email) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
 
 const updateBranch = async (req, res) => {
     try {
@@ -53,37 +55,20 @@ const updateBranch = async (req, res) => {
             });
         }
 
-        const {
-            name,
-            branchCode,
-            address,
-            country,
-            province,
-            city,
-            district,
-            postalCode,
-            countryCode,
-            contactNumber,
-            email,
-            otpEmail,
-            managerName,
-            managerContact,
-            openingTime,
-            closingTime,
-            latitude,
-            longitude,
-            isActive,
-        } = req.body;
-
+        const raw = req.body || {};
+        const body = resolveBranchBody(raw);
         const update = {};
 
-        if (name !== undefined) {
-            const trimmedName = String(name).trim();
+        const nameProvided =
+            raw.branchCityName !== undefined || raw.name !== undefined;
+
+        if (nameProvided) {
+            const trimmedName = String(body.branchCityName || "").trim();
 
             if (!trimmedName) {
                 return res.status(400).json({
                     success: false,
-                    message: "Branch name is required",
+                    message: "branchCityName is required",
                 });
             }
 
@@ -93,7 +78,7 @@ const updateBranch = async (req, res) => {
             if (!slug) {
                 return res.status(400).json({
                     success: false,
-                    message: "Branch name must contain letters or numbers",
+                    message: "branchCityName must contain letters or numbers",
                 });
             }
 
@@ -115,13 +100,15 @@ const updateBranch = async (req, res) => {
             update.slug = slug;
         }
 
-        if (branchCode !== undefined) {
-            const normalizedBranchCode = String(branchCode).trim().toUpperCase();
+        if (raw.branchCode !== undefined) {
+            const normalizedBranchCode = String(body.branchCode || "")
+                .trim()
+                .toUpperCase();
 
             if (!normalizedBranchCode) {
                 return res.status(400).json({
                     success: false,
-                    message: "Branch code is required",
+                    message: "branchCode is required",
                 });
             }
 
@@ -141,138 +128,150 @@ const updateBranch = async (req, res) => {
             update.branchCode = normalizedBranchCode;
         }
 
-        if (address !== undefined) {
-            const trimmed = String(address).trim();
+        if (raw.address !== undefined) {
+            const trimmed = String(raw.address).trim();
             if (!trimmed) {
                 return res.status(400).json({
                     success: false,
-                    message: "Address is required",
+                    message: "address is required",
                 });
             }
             update.address = trimmed;
         }
 
-        if (country !== undefined) {
-            const trimmed = String(country).trim();
+        if (raw.country !== undefined) {
+            const trimmed = String(raw.country).trim();
             if (!trimmed) {
                 return res.status(400).json({
                     success: false,
-                    message: "Country is required",
+                    message: "country is required",
                 });
             }
             update.country = trimmed;
         }
 
-        if (province !== undefined) {
-            const trimmed = String(province).trim();
+        if (raw.province !== undefined) {
+            const trimmed = String(raw.province).trim();
             if (!trimmed) {
                 return res.status(400).json({
                     success: false,
-                    message: "Province is required",
+                    message: "province is required",
                 });
             }
             update.province = trimmed;
         }
 
-        if (city !== undefined) {
-            const trimmed = String(city).trim();
+        if (raw.city !== undefined) {
+            const trimmed = String(raw.city).trim();
             if (!trimmed) {
                 return res.status(400).json({
                     success: false,
-                    message: "City is required",
+                    message: "city is required",
                 });
             }
             update.city = trimmed;
         }
 
-        if (district !== undefined) {
-            const trimmed = String(district).trim();
+        if (raw.district !== undefined) {
+            const trimmed = String(raw.district).trim();
             if (!trimmed) {
                 return res.status(400).json({
                     success: false,
-                    message: "District is required",
+                    message: "district is required",
                 });
             }
             update.district = trimmed;
         }
 
-        if (postalCode !== undefined) {
-            update.postalCode = String(postalCode).trim();
+        if (raw.postalCode !== undefined) {
+            update.postalCode = String(raw.postalCode || "").trim();
         }
 
-        if (countryCode !== undefined) {
-            const trimmed = String(countryCode).trim();
+        if (raw.countryCode !== undefined) {
+            const trimmed = String(raw.countryCode).trim();
             if (!trimmed) {
                 return res.status(400).json({
                     success: false,
-                    message: "Country code is required",
+                    message: "countryCode is required",
                 });
             }
             update.countryCode = trimmed;
         }
 
-        if (contactNumber !== undefined) {
-            const trimmed = String(contactNumber).trim();
+        if (
+            raw.branchContactNumber !== undefined ||
+            raw.contactNumber !== undefined
+        ) {
+            const trimmed = String(body.branchContactNumber || "").trim();
             if (!trimmed) {
                 return res.status(400).json({
                     success: false,
-                    message: "Contact number is required",
+                    message: "branchContactNumber is required",
                 });
             }
             update.contactNumber = trimmed;
         }
 
-        if (email !== undefined) {
-            const normalizedEmail = email ? String(email).toLowerCase().trim() : "";
+        if (raw.branchEmail !== undefined || raw.email !== undefined) {
+            const normalizedEmail = body.branchEmail
+                ? String(body.branchEmail).toLowerCase().trim()
+                : "";
 
             if (normalizedEmail && !isValidEmail(normalizedEmail)) {
                 return res.status(400).json({
                     success: false,
-                    message: "Invalid branch email",
+                    message: "Invalid branchEmail",
                 });
             }
 
             update.email = normalizedEmail;
         }
 
-        if (otpEmail !== undefined) {
-            const normalizedOtpEmail = String(otpEmail || "")
+        if (
+            raw.branchUsedOtpEmail !== undefined ||
+            raw.otpEmail !== undefined
+        ) {
+            const normalizedOtpEmail = String(body.branchUsedOtpEmail || "")
                 .toLowerCase()
                 .trim();
 
             if (!normalizedOtpEmail || !isValidEmail(normalizedOtpEmail)) {
                 return res.status(400).json({
                     success: false,
-                    message: "Valid OTP email (noreply) is required",
+                    message: "Valid branchUsedOtpEmail is required",
                 });
             }
 
             update.otpEmail = normalizedOtpEmail;
         }
 
-        if (managerName !== undefined) {
-            update.managerName = String(managerName).trim();
+        if (raw.managerName !== undefined) {
+            update.managerName = String(raw.managerName || "").trim();
         }
 
-        if (managerContact !== undefined) {
-            update.managerContact = String(managerContact).trim();
+        if (raw.managerContact !== undefined) {
+            update.managerContact = String(raw.managerContact || "").trim();
         }
 
-        if (openingTime !== undefined) {
-            update.openingTime = String(openingTime).trim();
+        if (raw.openingTime !== undefined) {
+            update.openingTime = String(raw.openingTime || "").trim();
         }
 
-        if (closingTime !== undefined) {
-            update.closingTime = String(closingTime).trim();
+        if (raw.closingTime !== undefined) {
+            update.closingTime = String(raw.closingTime || "").trim();
         }
 
-        if (latitude !== undefined || longitude !== undefined) {
+        if (raw.latitude !== undefined || raw.longitude !== undefined) {
             const coords = normalizeBranchCoordinates(
                 {
                     latitude:
-                        latitude !== undefined ? latitude : branch.latitude,
+                        raw.latitude !== undefined
+                            ? raw.latitude
+                            : branch.latitude,
                     longitude:
-                        longitude !== undefined ? longitude : branch.longitude,
+                        raw.longitude !== undefined
+                            ? raw.longitude
+                            : branch.longitude,
                 },
                 { required: true }
             );
@@ -288,8 +287,9 @@ const updateBranch = async (req, res) => {
             update.longitude = coords.longitude;
         }
 
-        if (isActive !== undefined) {
-            const nextActive = isActive === true || isActive === "true";
+        if (raw.isActive !== undefined) {
+            const nextActive =
+                raw.isActive === true || raw.isActive === "true";
 
             if (nextActive && merchant.isActive === false) {
                 return res.status(400).json({
@@ -325,10 +325,11 @@ const updateBranch = async (req, res) => {
             merchant: {
                 id: merchant._id,
                 name: merchant.name,
+                restaurantName: merchant.name,
                 slug: merchant.slug || "",
             },
             branch: formatBranch(updatedBranch),
-            sidebar: await getSidebarForUser(req.user),
+            // sidebar: await getSidebarForUser(req.user),
         });
     } catch (error) {
         if (error?.code === 11000) {

@@ -49,7 +49,7 @@ const deleteBranch = async (req, res) => {
 
         const deletedBranch = {
             id: branch._id,
-            name: branch.name,
+            branchCityName: branch.name,
             slug: branch.slug || "",
             branchCode: branch.branchCode,
         };
@@ -70,7 +70,7 @@ const deleteBranch = async (req, res) => {
                 slug: merchant.slug || "",
             },
             branch: deletedBranch,
-            sidebar: await getSidebarForUser(req.user),
+            // sidebar: await getSidebarForUser(req.user),
         });
     } catch (error) {
         console.error("Delete branch error:", error);

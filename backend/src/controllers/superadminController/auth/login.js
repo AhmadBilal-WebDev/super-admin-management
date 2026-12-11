@@ -51,7 +51,7 @@ const login = async (req, res) => {
                     nextStep: "otp",
                     passwordRequired: false,
                     message: isOtpExpired
-                        ? "OTP expired. Ask Super Admin to resend OTP, then enter it"
+                        ? "OTP expired. Hit resend-invite-otp with your email, then enter the new OTP"
                         : "Enter the 6-digit OTP sent to your email",
                     otpExpired: isOtpExpired,
                     user: baseUser,

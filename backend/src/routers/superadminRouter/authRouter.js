@@ -36,8 +36,7 @@ router.put("/superadmin/block-role/:id", authMiddleware, blockRole);
 router.put("/superadmin/activate-role/:id", authMiddleware, activateRole);
 router.delete("/superadmin/delete-role/:id", authMiddleware, deleteRole);
 router.post("/superadmin/verify-invite-email", verifyInviteEmail);
-router.post("/superadmin/resend-invite-otp/:id", authMiddleware, resendInviteOtp);
-router.post("/superadmin/resend-invite-otp", authMiddleware, resendInviteOtp);
+router.post("/superadmin/resend-invite-otp", resendInviteOtp);
 router.post("/superadmin/set-invite-password", setInvitePassword);
 
 router.put(

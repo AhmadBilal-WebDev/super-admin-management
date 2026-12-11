@@ -51,6 +51,11 @@ const merchantSchema = new mongoose.Schema(
             type: String,
             default: "",
         },
+        restaurantLogo: {
+            type: String,
+            default: "",
+            trim: true,
+        },
         description: {
             type: String,
             default: "",
@@ -77,6 +82,7 @@ const merchantSchema = new mongoose.Schema(
             required: true,
             trim: true,
         },
+        // Owner phone
         contactNumber: {
             type: String,
             required: true,
@@ -87,6 +93,28 @@ const merchantSchema = new mongoose.Schema(
             default: "",
             trim: true,
         },
+        restaurantBusinessEmail: {
+            type: String,
+            default: "",
+            lowercase: true,
+            trim: true,
+        },
+        restaurantContactNumber: {
+            type: String,
+            default: "",
+            trim: true,
+        },
+        businessRegistrationNumber: {
+            type: String,
+            default: "",
+            trim: true,
+        },
+        ntnNumber: {
+            type: String,
+            default: "",
+            trim: true,
+        },
+        // Complete address
         headAddress: {
             type: String,
             required: true,
@@ -128,6 +156,14 @@ const merchantSchema = new mongoose.Schema(
             uppercase: true,
             trim: true,
             default: "PKR",
+        },
+        longitude: {
+            type: Number,
+            default: null,
+        },
+        latitude: {
+            type: Number,
+            default: null,
         },
         isActive: {
             type: Boolean,

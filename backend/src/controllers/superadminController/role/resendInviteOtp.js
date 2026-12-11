@@ -1,8 +1,5 @@
 import bcrypt from "bcryptjs";
 import sendOtpEmail from "../../../utils/superadminUtils/sendOtpEmail.js";
-import findManageableRole, {
-    canManageRole,
-} from "../../../utils/superadminUtils/findManageableRole.js";
 import LoginSuperAdmin from "../../../models/superadminModels/auth/login.js";
 import {
     INVITE_OTP_EXPIRY_MS,
@@ -11,61 +8,45 @@ import {
 
 const resendInviteOtp = async (req, res) => {
     try {
-        let roleUser;
+        const { email } = req.body;
 
-        if (req.params.id) {
-            const result = await findManageableRole(req, req.params.id);
-            if (result.error) {
-                return res.status(result.error.status).json({
-                    success: false,
-                    message: result.error.message,
-                });
-            }
-            roleUser = result.roleUser;
-        } else if (req.body.email) {
-            roleUser = await LoginSuperAdmin.findOne({
-                email: req.body.email.toLowerCase().trim(),
-                accountType: "role",
-            });
-
-            if (!roleUser) {
-                return res.status(404).json({
-                    success: false,
-                    message: "Role not found with this email",
-                });
-            }
-
-            if (String(roleUser._id) === String(req.user._id)) {
-                return res.status(400).json({
-                    success: false,
-                    message: "You cannot manage your own account from role APIs",
-                });
-            }
-
-            if (!canManageRole(req.user, roleUser)) {
-                return res.status(403).json({
-                    success: false,
-                    message: "You are not allowed to resend OTP for this role",
-                });
-            }
-        } else {
+        if (!email || !String(email).trim()) {
             return res.status(400).json({
                 success: false,
-                message: "Role id or email is required",
+                message: "Email is required",
+            });
+        }
+
+        const roleUser = await LoginSuperAdmin.findOne({
+            email: String(email).toLowerCase().trim(),
+            accountType: "role",
+        });
+
+        if (!roleUser) {
+            return res.status(404).json({
+                success: false,
+                message: "No invite found with this email",
+            });
+        }
+
+        if (roleUser.isActive === false) {
+            return res.status(403).json({
+                success: false,
+                message: "Account is blocked. Contact Super Admin",
             });
         }
 
         if (roleUser.isEmailVerified) {
             return res.status(400).json({
                 success: false,
-                message: "Email is already verified for this role",
+                message: "Email is already verified. Set password or login",
             });
         }
 
         if (roleUser.isPasswordSet) {
             return res.status(400).json({
                 success: false,
-                message: "This role has already completed setup",
+                message: "This role has already completed setup. Please login",
             });
         }
 
@@ -87,7 +68,8 @@ const resendInviteOtp = async (req, res) => {
 
         return res.status(200).json({
             success: true,
-            message: "New OTP sent successfully",
+            message: "New OTP sent to your email",
+            nextStep: "otp",
             email: roleUser.email,
             otpExpiresAt: roleUser.otpExpiresAt,
         });

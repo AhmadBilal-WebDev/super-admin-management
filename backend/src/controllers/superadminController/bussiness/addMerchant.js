@@ -2,8 +2,6 @@ import Merchant from "../../../models/superadminModels/bussiness/merchant.js";
 import formatMerchant from "../../../utils/superadminUtils/formatMerchant.js";
 import findBussiness from "../../../utils/superadminUtils/findBussiness.js";
 import hasSidebarButton from "../../../utils/superadminUtils/hasSidebarButton.js";
-import toBussinessSlug from "../../../utils/superadminUtils/toBussinessSlug.js";
-import { normalizeCnic, isValidCnic } from "../../../utils/superadminUtils/cnic.js";
 import { getSidebarForUser } from "../../../constants/superadminConstants/sidebarCatalog.js";
 import { grantSidebarPath } from "../../../utils/superadminUtils/grantSidebarPath.js";
 import bcrypt from "bcryptjs";
@@ -13,26 +11,19 @@ import {
     MERCHANT_OTP_VALIDITY_TEXT,
 } from "../../../constants/superadminConstants/otpExpiry.js";
 import {
+    isValidEmail,
+    isValidUrl,
+    normalizeDomainUrl,
+    parseDateOfBirth,
+    parseAccountStatus,
+    parseMerchantRequestBody,
+    resolveMerchantBody,
+    normalizeCnic,
+    isValidCnic,
+    toBussinessSlug,
     normalizeCurrencyCode,
     CURRENCY_CODES,
-} from "../../../constants/superadminConstants/currencies.js";
-
-const isValidEmail = (email) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
-
-const isValidUrl = (url) => {
-    try {
-        const parsed = new URL(url.startsWith("http") ? url : `https://${url}`);
-        return Boolean(parsed.hostname);
-    } catch {
-        return false;
-    }
-};
-
-const normalizeDomainUrl = (url) => {
-    const trimmed = String(url).trim();
-    return trimmed.startsWith("http") ? trimmed : `https://${trimmed}`;
-};
-
+} from "../../../utils/superadminUtils/merchantPayload.js";
 const addMerchant = async (req, res) => {
     try {
         if (!hasSidebarButton(req.user, "merchantdirectory", "createbussiness")) {
@@ -58,46 +49,35 @@ const addMerchant = async (req, res) => {
             });
         }
 
-        const {
-            name,
-            description,
-            ownerFirstName,
-            ownerLastName,
-            ownerEmail,
-            ownerCnic,
-            frontendDomainUrl,
-            gender,
-            dateOfBirth,
-            countryCode,
-            contactNumber,
-            secondaryContactNumber,
-            headAddress,
-            country,
-            province,
-            city,
-            district,
-            postalCode,
-            businessType,
-            currency,
-        } = req.body;
+        let requestBody;
+        try {
+            requestBody = parseMerchantRequestBody(req.body);
+        } catch (parseError) {
+            return res.status(parseError.status || 400).json({
+                success: false,
+                message: parseError.message || "Invalid request body",
+            });
+        }
+
+        const body = resolveMerchantBody(requestBody);
 
         const requiredFields = {
-            name,
-            ownerFirstName,
-            ownerLastName,
-            ownerEmail,
-            ownerCnic,
-            frontendDomainUrl,
-            gender,
-            countryCode,
-            contactNumber,
-            headAddress,
-            country,
-            province,
-            city,
-            district,
-            businessType,
-            currency,
+            restaurantName: body.restaurantName,
+            ownerFirstName: body.ownerFirstName,
+            ownerLastName: body.ownerLastName,
+            ownerEmail: body.ownerEmail,
+            ownerCnic: body.ownerCnic,
+            frontendDomainUrl: body.frontendDomainUrl,
+            gender: body.gender,
+            countryCode: body.ownerCountryCode,
+            ownerContactNumber: body.ownerContactNumber,
+            headOfficeAddress: body.headOfficeAddress,
+            country: body.country,
+            province: body.province,
+            headOfficeCityName: body.headOfficeCityName,
+            headOfficeDistrict: body.headOfficeDistrict,
+            businessType: body.businessType,
+            currency: body.currency,
         };
 
         const missingField = Object.entries(requiredFields).find(
@@ -111,11 +91,19 @@ const addMerchant = async (req, res) => {
             });
         }
 
-        const trimmedName = String(name).trim();
-        const normalizedEmail = String(ownerEmail).toLowerCase().trim();
-        const normalizedCnic = normalizeCnic(ownerCnic);
-        const normalizedGender = String(gender).toLowerCase().trim();
-        const normalizedDomainUrl = normalizeDomainUrl(frontendDomainUrl);
+        const trimmedName = String(body.restaurantName).trim();
+        const normalizedEmail = String(body.ownerEmail).toLowerCase().trim();
+        const normalizedCnic = normalizeCnic(body.ownerCnic);
+        const normalizedGender = String(body.gender).toLowerCase().trim();
+        const normalizedDomainUrl = normalizeDomainUrl(body.frontendDomainUrl);
+        const dob = parseDateOfBirth(body.dateOfBirth);
+
+        if (body.dateOfBirth && !dob) {
+            return res.status(400).json({
+                success: false,
+                message: "dateOfBirth must be D-M-Y (e.g. 15-05-1995)",
+            });
+        }
 
         if (!["male", "female"].includes(normalizedGender)) {
             return res.status(400).json({
@@ -134,7 +122,8 @@ const addMerchant = async (req, res) => {
         if (!isValidCnic(normalizedCnic)) {
             return res.status(400).json({
                 success: false,
-                message: "Owner CNIC must be a valid 13-digit number",
+                message:
+                    "Owner CNIC must be a valid 13-digit number (dashes allowed)",
             });
         }
 
@@ -145,7 +134,18 @@ const addMerchant = async (req, res) => {
             });
         }
 
-        const normalizedCurrency = normalizeCurrencyCode(currency);
+        const restaurantBusinessEmail = body.headOfficeMail
+            ? String(body.headOfficeMail).toLowerCase().trim()
+            : "";
+
+        if (restaurantBusinessEmail && !isValidEmail(restaurantBusinessEmail)) {
+            return res.status(400).json({
+                success: false,
+                message: "Invalid headOfficeMail",
+            });
+        }
+
+        const normalizedCurrency = normalizeCurrencyCode(body.currency);
 
         if (!normalizedCurrency) {
             return res.status(400).json({
@@ -160,7 +160,7 @@ const addMerchant = async (req, res) => {
         if (!slug) {
             return res.status(400).json({
                 success: false,
-                message: "Merchant name must contain letters or numbers",
+                message: "Restaurant name must contain letters or numbers",
             });
         }
 
@@ -172,11 +172,14 @@ const addMerchant = async (req, res) => {
         if (existingInCategory) {
             return res.status(409).json({
                 success: false,
-                message: "Merchant name already exists in this business category",
+                message:
+                    "Restaurant name already exists in this business category",
             });
         }
 
-        const existingEmail = await Merchant.findOne({ ownerEmail: normalizedEmail });
+        const existingEmail = await Merchant.findOne({
+            ownerEmail: normalizedEmail,
+        });
         if (existingEmail) {
             return res.status(409).json({
                 success: false,
@@ -184,7 +187,9 @@ const addMerchant = async (req, res) => {
             });
         }
 
-        const existingCnic = await Merchant.findOne({ ownerCnic: normalizedCnic });
+        const existingCnic = await Merchant.findOne({
+            ownerCnic: normalizedCnic,
+        });
         if (existingCnic) {
             return res.status(409).json({
                 success: false,
@@ -202,38 +207,73 @@ const addMerchant = async (req, res) => {
             });
         }
 
+        const longitude =
+            body.longitude === undefined || body.longitude === null || body.longitude === ""
+                ? null
+                : Number(body.longitude);
+        const latitude =
+            body.latitude === undefined || body.latitude === null || body.latitude === ""
+                ? null
+                : Number(body.latitude);
+
+        if (longitude !== null && !Number.isFinite(longitude)) {
+            return res.status(400).json({
+                success: false,
+                message: "Invalid longitude",
+            });
+        }
+
+        if (latitude !== null && !Number.isFinite(latitude)) {
+            return res.status(400).json({
+                success: false,
+                message: "Invalid latitude",
+            });
+        }
+
         const otp = String(Math.floor(100000 + Math.random() * 900000));
         const hashedOtp = await bcrypt.hash(otp, 10);
         const otpExpiresAt = new Date(Date.now() + MERCHANT_OTP_EXPIRY_MS);
+        const isActive = parseAccountStatus(body.accountStatus, true);
 
         const merchant = await Merchant.create({
             bussinessId: parentBussiness._id,
             name: trimmedName,
             nameKey,
             slug,
-            description: description ? String(description).trim() : "",
-            ownerFirstName: String(ownerFirstName).trim(),
-            ownerLastName: String(ownerLastName).trim(),
+            description: body.description ? String(body.description).trim() : "",
+            restaurantLogo: "",
+            profilePitcher: "",
+            ownerFirstName: String(body.ownerFirstName).trim(),
+            ownerLastName: String(body.ownerLastName).trim(),
             ownerEmail: normalizedEmail,
             ownerCnic: normalizedCnic,
-            profilePitcher: "",
             frontendDomainUrl: normalizedDomainUrl,
             gender: normalizedGender,
-            dateOfBirth: dateOfBirth || null,
-            countryCode: String(countryCode).trim(),
-            contactNumber: String(contactNumber).trim(),
-            secondaryContactNumber: secondaryContactNumber
-                ? String(secondaryContactNumber).trim()
+            dateOfBirth: dob,
+            countryCode: String(body.ownerCountryCode).trim(),
+            contactNumber: String(body.ownerContactNumber).trim(),
+            secondaryContactNumber: body.headOfficeContactNumber
+                ? String(body.headOfficeContactNumber).trim()
                 : "",
-            headAddress: String(headAddress).trim(),
-            country: String(country).trim(),
-            province: String(province).trim(),
-            city: String(city).trim(),
-            district: String(district).trim(),
-            postalCode: postalCode ? String(postalCode).trim() : "",
-            businessType: String(businessType).trim(),
+            restaurantBusinessEmail,
+            restaurantContactNumber: body.headOfficeContactNumber
+                ? String(body.headOfficeContactNumber).trim()
+                : "",
+            businessRegistrationNumber: body.businessRegistrationNumber
+                ? String(body.businessRegistrationNumber).trim()
+                : "",
+            ntnNumber: body.ntnNumber ? String(body.ntnNumber).trim() : "",
+            headAddress: String(body.headOfficeAddress).trim(),
+            country: String(body.country).trim(),
+            province: String(body.province).trim(),
+            city: String(body.headOfficeCityName).trim(),
+            district: String(body.headOfficeDistrict).trim(),
+            postalCode: body.postalCode ? String(body.postalCode).trim() : "",
+            businessType: String(body.businessType).trim(),
             currency: normalizedCurrency,
-            isActive: true,
+            longitude,
+            latitude,
+            isActive,
             otp: hashedOtp,
             otpExpiresAt,
             isOwnerEmailVerified: false,
@@ -265,13 +305,13 @@ const addMerchant = async (req, res) => {
             },
             merchant: formatMerchant(merchant),
             otpExpiresAt,
-            sidebar: await getSidebarForUser(req.user),
         });
     } catch (error) {
         if (error?.code === 11000) {
             return res.status(409).json({
                 success: false,
-                message: "Merchant with this name, email, CNIC, or domain already exists",
+                message:
+                    "Merchant with this name, email, CNIC, or domain already exists",
             });
         }
 

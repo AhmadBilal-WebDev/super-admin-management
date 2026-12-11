@@ -25,10 +25,28 @@ const getMerchantsByBussiness = async (req, res) => {
             });
         }
 
-        const merchants = await Merchant.find({
-            bussinessId: parentBussiness._id,
-            isActive: { $ne: false },
-        }).sort({ createdAt: -1 });
+        const filter = { bussinessId: parentBussiness._id };
+
+        if (req.query.isActive !== undefined) {
+            const active =
+                req.query.isActive === true ||
+                req.query.isActive === "true" ||
+                req.query.isActive === "1";
+            filter.isActive = active;
+        }
+
+        if (req.query.search && String(req.query.search).trim()) {
+            const term = String(req.query.search).trim();
+            filter.$or = [
+                { name: { $regex: term, $options: "i" } },
+                { slug: { $regex: term, $options: "i" } },
+                { ownerEmail: { $regex: term, $options: "i" } },
+                { ownerFirstName: { $regex: term, $options: "i" } },
+                { ownerLastName: { $regex: term, $options: "i" } },
+            ];
+        }
+
+        const merchants = await Merchant.find(filter).sort({ createdAt: -1 });
 
         const allowedMerchants = merchants.filter((merchant) =>
             hasSidebarPath(
@@ -49,7 +67,9 @@ const getMerchantsByBussiness = async (req, res) => {
                 description: parentBussiness.description || "",
             },
             count: allowedMerchants.length,
-            merchants: allowedMerchants.map((merchant) => formatMerchant(merchant)),
+            merchants: allowedMerchants.map((merchant) =>
+                formatMerchant(merchant)
+            ),
         });
     } catch (error) {
         console.error("Get merchants error:", error);

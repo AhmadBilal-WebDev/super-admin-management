@@ -4,6 +4,7 @@ import addBussiness from "../../controllers/superadminController/bussiness/addBu
 import addMerchant from "../../controllers/superadminController/bussiness/addMerchant.js";
 import addBranch from "../../controllers/superadminController/bussiness/addBranch.js";
 import getMerchantsByBussiness from "../../controllers/superadminController/bussiness/getMerchantsByBussiness.js";
+import getBranchesByMerchant from "../../controllers/superadminController/bussiness/getBranchesByMerchant.js";
 import updateMerchant from "../../controllers/superadminController/bussiness/updateMerchant.js";
 import deleteMerchant from "../../controllers/superadminController/bussiness/deleteMerchant.js";
 import updateBussiness from "../../controllers/superadminController/bussiness/updateBussiness.js";
@@ -25,6 +26,11 @@ router.post(
     "/superadmin/bussiness/:bussinessId/merchant/:merchantId/add-branch",
     authMiddleware,
     addBranch
+);
+router.get(
+    "/superadmin/bussiness/:bussinessId/merchant/:merchantId/branches",
+    authMiddleware,
+    getBranchesByMerchant
 );
 router.get(
     "/superadmin/bussiness/:bussinessId/merchants",

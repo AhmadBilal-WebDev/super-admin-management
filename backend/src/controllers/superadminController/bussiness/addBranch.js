@@ -5,10 +5,12 @@ import findMerchant from "../../../utils/superadminUtils/findMerchant.js";
 import hasSidebarButton from "../../../utils/superadminUtils/hasSidebarButton.js";
 import toBussinessSlug from "../../../utils/superadminUtils/toBussinessSlug.js";
 import normalizeBranchCoordinates from "../../../utils/superadminUtils/normalizeBranchCoordinates.js";
+import {
+    isValidEmail,
+    resolveBranchBody,
+} from "../../../utils/superadminUtils/branchPayload.js";
 import { getSidebarForUser } from "../../../constants/superadminConstants/sidebarCatalog.js";
 import { grantSidebarPath } from "../../../utils/superadminUtils/grantSidebarPath.js";
-
-const isValidEmail = (email) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
 
 const addBranch = async (req, res) => {
     try {
@@ -54,39 +56,19 @@ const addBranch = async (req, res) => {
             });
         }
 
-        const {
-            name,
-            branchCode,
-            address,
-            country,
-            province,
-            city,
-            district,
-            postalCode,
-            countryCode,
-            contactNumber,
-            email,
-            otpEmail,
-            managerName,
-            managerContact,
-            openingTime,
-            closingTime,
-            latitude,
-            longitude,
-            isActive,
-        } = req.body;
+        const body = resolveBranchBody(req.body);
 
         const requiredFields = {
-            name,
-            branchCode,
-            address,
-            country,
-            province,
-            city,
-            district,
-            countryCode,
-            contactNumber,
-            otpEmail,
+            branchCityName: body.branchCityName,
+            branchCode: body.branchCode,
+            address: body.address,
+            country: body.country,
+            province: body.province,
+            city: body.city,
+            district: body.district,
+            countryCode: body.countryCode,
+            branchContactNumber: body.branchContactNumber,
+            branchUsedOtpEmail: body.branchUsedOtpEmail,
         };
 
         const missingField = Object.entries(requiredFields).find(
@@ -101,7 +83,7 @@ const addBranch = async (req, res) => {
         }
 
         const coords = normalizeBranchCoordinates(
-            { latitude, longitude },
+            { latitude: body.latitude, longitude: body.longitude },
             { required: true }
         );
 
@@ -112,34 +94,36 @@ const addBranch = async (req, res) => {
             });
         }
 
-        const trimmedName = String(name).trim();
-        const normalizedBranchCode = String(branchCode).trim().toUpperCase();
+        const trimmedName = String(body.branchCityName).trim();
+        const normalizedBranchCode = String(body.branchCode).trim().toUpperCase();
         const nameKey = trimmedName.toLowerCase();
         const slug = toBussinessSlug(trimmedName);
 
         if (!slug) {
             return res.status(400).json({
                 success: false,
-                message: "Branch name must contain letters or numbers",
+                message: "branchCityName must contain letters or numbers",
             });
         }
 
-        const normalizedEmail = email ? String(email).toLowerCase().trim() : "";
-        const normalizedOtpEmail = String(otpEmail || "")
+        const normalizedEmail = body.branchEmail
+            ? String(body.branchEmail).toLowerCase().trim()
+            : "";
+        const normalizedOtpEmail = String(body.branchUsedOtpEmail || "")
             .toLowerCase()
             .trim();
 
         if (normalizedEmail && !isValidEmail(normalizedEmail)) {
             return res.status(400).json({
                 success: false,
-                message: "Invalid branch email",
+                message: "Invalid branchEmail",
             });
         }
 
         if (!normalizedOtpEmail || !isValidEmail(normalizedOtpEmail)) {
             return res.status(400).json({
                 success: false,
-                message: "Valid OTP email (noreply) is required",
+                message: "Valid branchUsedOtpEmail is required",
             });
         }
 
@@ -167,26 +151,32 @@ const addBranch = async (req, res) => {
             nameKey,
             slug,
             branchCode: normalizedBranchCode,
-            address: String(address).trim(),
-            country: String(country).trim(),
-            province: String(province).trim(),
-            city: String(city).trim(),
-            district: String(district).trim(),
-            postalCode: postalCode ? String(postalCode).trim() : "",
-            countryCode: String(countryCode).trim(),
-            contactNumber: String(contactNumber).trim(),
+            address: String(body.address).trim(),
+            country: String(body.country).trim(),
+            province: String(body.province).trim(),
+            city: String(body.city).trim(),
+            district: String(body.district).trim(),
+            postalCode: body.postalCode ? String(body.postalCode).trim() : "",
+            countryCode: String(body.countryCode).trim(),
+            contactNumber: String(body.branchContactNumber).trim(),
             email: normalizedEmail,
             otpEmail: normalizedOtpEmail,
-            managerName: managerName ? String(managerName).trim() : "",
-            managerContact: managerContact ? String(managerContact).trim() : "",
-            openingTime: openingTime ? String(openingTime).trim() : "",
-            closingTime: closingTime ? String(closingTime).trim() : "",
+            managerName: body.managerName ? String(body.managerName).trim() : "",
+            managerContact: body.managerContact
+                ? String(body.managerContact).trim()
+                : "",
+            openingTime: body.openingTime
+                ? String(body.openingTime).trim()
+                : "",
+            closingTime: body.closingTime
+                ? String(body.closingTime).trim()
+                : "",
             latitude: coords.latitude,
             longitude: coords.longitude,
             isActive:
-                isActive === undefined
+                body.isActive === undefined
                     ? true
-                    : isActive === true || isActive === "true",
+                    : body.isActive === true || body.isActive === "true",
             createdBy: req.user._id,
         });
 
@@ -208,10 +198,11 @@ const addBranch = async (req, res) => {
             merchant: {
                 id: merchant._id,
                 name: merchant.name,
+                restaurantName: merchant.name,
                 slug: merchant.slug || "",
             },
             branch: formatBranch(branch),
-            sidebar: await getSidebarForUser(req.user),
+            // sidebar: await getSidebarForUser(req.user),
         });
     } catch (error) {
         if (error?.code === 11000) {

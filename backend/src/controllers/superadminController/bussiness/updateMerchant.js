@@ -3,30 +3,21 @@ import formatMerchant from "../../../utils/superadminUtils/formatMerchant.js";
 import findBussiness from "../../../utils/superadminUtils/findBussiness.js";
 import findMerchant from "../../../utils/superadminUtils/findMerchant.js";
 import hasSidebarButton from "../../../utils/superadminUtils/hasSidebarButton.js";
-import toBussinessSlug from "../../../utils/superadminUtils/toBussinessSlug.js";
-import { normalizeCnic, isValidCnic } from "../../../utils/superadminUtils/cnic.js";
 import { getSidebarForUser } from "../../../constants/superadminConstants/sidebarCatalog.js";
 import {
+    isValidEmail,
+    isValidUrl,
+    normalizeDomainUrl,
+    parseDateOfBirth,
+    parseAccountStatus,
+    parseMerchantRequestBody,
+    resolveMerchantBody,
+    normalizeCnic,
+    isValidCnic,
+    toBussinessSlug,
     normalizeCurrencyCode,
     CURRENCY_CODES,
-} from "../../../constants/superadminConstants/currencies.js";
-
-const isValidEmail = (email) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
-
-const isValidUrl = (url) => {
-    try {
-        const parsed = new URL(url.startsWith("http") ? url : `https://${url}`);
-        return Boolean(parsed.hostname);
-    } catch {
-        return false;
-    }
-};
-
-const normalizeDomainUrl = (url) => {
-    const trimmed = String(url).trim();
-    return trimmed.startsWith("http") ? trimmed : `https://${trimmed}`;
-};
-
+} from "../../../utils/superadminUtils/merchantPayload.js";
 const updateMerchant = async (req, res) => {
     try {
         if (!hasSidebarButton(req.user, "merchantdirectory", "createbussiness")) {
@@ -57,39 +48,28 @@ const updateMerchant = async (req, res) => {
             });
         }
 
-        const {
-            name,
-            description,
-            ownerFirstName,
-            ownerLastName,
-            ownerEmail,
-            ownerCnic,
-            frontendDomainUrl,
-            gender,
-            dateOfBirth,
-            countryCode,
-            contactNumber,
-            secondaryContactNumber,
-            headAddress,
-            country,
-            province,
-            city,
-            district,
-            postalCode,
-            businessType,
-            currency,
-            isActive,
-        } = req.body;
+        let raw;
+        try {
+            raw = parseMerchantRequestBody(req.body || {});
+        } catch (parseError) {
+            return res.status(parseError.status || 400).json({
+                success: false,
+                message: parseError.message || "Invalid request body",
+            });
+        }
 
+        const body = resolveMerchantBody(raw);
         const update = {};
 
-        if (name !== undefined) {
-            const trimmedName = String(name).trim();
+        const nameProvided =
+            raw.restaurantName !== undefined || raw.name !== undefined;
+        if (nameProvided) {
+            const trimmedName = String(body.restaurantName || "").trim();
 
             if (!trimmedName) {
                 return res.status(400).json({
                     success: false,
-                    message: "Merchant name is required",
+                    message: "restaurantName is required",
                 });
             }
 
@@ -99,7 +79,7 @@ const updateMerchant = async (req, res) => {
             if (!slug) {
                 return res.status(400).json({
                     success: false,
-                    message: "Merchant name must contain letters or numbers",
+                    message: "Restaurant name must contain letters or numbers",
                 });
             }
 
@@ -112,7 +92,8 @@ const updateMerchant = async (req, res) => {
             if (existingInCategory) {
                 return res.status(409).json({
                     success: false,
-                    message: "Merchant name already exists in this business category",
+                    message:
+                        "Restaurant name already exists in this business category",
                 });
             }
 
@@ -121,20 +102,23 @@ const updateMerchant = async (req, res) => {
             update.slug = slug;
         }
 
-        if (ownerFirstName !== undefined) {
-            update.ownerFirstName = String(ownerFirstName).trim();
+        if (raw.ownerFirstName !== undefined) {
+            update.ownerFirstName = String(raw.ownerFirstName).trim();
         }
 
-        if (ownerLastName !== undefined) {
-            update.ownerLastName = String(ownerLastName).trim();
+        if (raw.ownerLastName !== undefined) {
+            update.ownerLastName = String(raw.ownerLastName).trim();
         }
 
-        if (description !== undefined) {
-            update.description = String(description).trim();
+        if (
+            raw.description !== undefined ||
+            raw.restaurantDescription !== undefined
+        ) {
+            update.description = String(body.description || "").trim();
         }
 
-        if (ownerEmail !== undefined) {
-            const normalizedEmail = String(ownerEmail).toLowerCase().trim();
+        if (raw.ownerEmail !== undefined) {
+            const normalizedEmail = String(raw.ownerEmail).toLowerCase().trim();
 
             if (!isValidEmail(normalizedEmail)) {
                 return res.status(400).json({
@@ -151,20 +135,22 @@ const updateMerchant = async (req, res) => {
             if (existingEmail) {
                 return res.status(409).json({
                     success: false,
-                    message: "Owner email is already registered for another merchant",
+                    message:
+                        "Owner email is already registered for another merchant",
                 });
             }
 
             update.ownerEmail = normalizedEmail;
         }
 
-        if (ownerCnic !== undefined) {
-            const normalizedCnic = normalizeCnic(ownerCnic);
+        if (raw.ownerCnic !== undefined) {
+            const normalizedCnic = normalizeCnic(raw.ownerCnic);
 
             if (!isValidCnic(normalizedCnic)) {
                 return res.status(400).json({
                     success: false,
-                    message: "Owner CNIC must be a valid 13-digit number",
+                    message:
+                        "Owner CNIC must be a valid 13-digit number (dashes allowed)",
                 });
             }
 
@@ -176,15 +162,18 @@ const updateMerchant = async (req, res) => {
             if (existingCnic) {
                 return res.status(409).json({
                     success: false,
-                    message: "Owner CNIC is already registered for another merchant",
+                    message:
+                        "Owner CNIC is already registered for another merchant",
                 });
             }
 
             update.ownerCnic = normalizedCnic;
         }
 
-        if (frontendDomainUrl !== undefined) {
-            const normalizedDomainUrl = normalizeDomainUrl(frontendDomainUrl);
+        if (raw.frontendDomainUrl !== undefined) {
+            const normalizedDomainUrl = normalizeDomainUrl(
+                raw.frontendDomainUrl
+            );
 
             if (!isValidUrl(normalizedDomainUrl)) {
                 return res.status(400).json({
@@ -208,8 +197,8 @@ const updateMerchant = async (req, res) => {
             update.frontendDomainUrl = normalizedDomainUrl;
         }
 
-        if (gender !== undefined) {
-            const normalizedGender = String(gender).toLowerCase().trim();
+        if (raw.gender !== undefined) {
+            const normalizedGender = String(raw.gender).toLowerCase().trim();
 
             if (!["male", "female"].includes(normalizedGender)) {
                 return res.status(400).json({
@@ -221,52 +210,115 @@ const updateMerchant = async (req, res) => {
             update.gender = normalizedGender;
         }
 
-        if (dateOfBirth !== undefined) {
-            update.dateOfBirth = dateOfBirth || null;
+        if (raw.dateOfBirth !== undefined) {
+            if (raw.dateOfBirth === null || raw.dateOfBirth === "") {
+                update.dateOfBirth = null;
+            } else {
+                const dob = parseDateOfBirth(raw.dateOfBirth);
+                if (!dob) {
+                    return res.status(400).json({
+                        success: false,
+                        message: "dateOfBirth must be D-M-Y (e.g. 15-05-1995)",
+                    });
+                }
+                update.dateOfBirth = dob;
+            }
         }
 
-        if (countryCode !== undefined) {
-            update.countryCode = String(countryCode).trim();
+        if (raw.countryCode !== undefined || raw.ownerCountryCode !== undefined) {
+            update.countryCode = String(body.ownerCountryCode || "").trim();
         }
 
-        if (contactNumber !== undefined) {
-            update.contactNumber = String(contactNumber).trim();
+        if (
+            raw.ownerContactNumber !== undefined ||
+            raw.ownerPhoneNumber !== undefined ||
+            raw.contactNumber !== undefined
+        ) {
+            update.contactNumber = String(body.ownerContactNumber || "").trim();
         }
 
-        if (secondaryContactNumber !== undefined) {
-            update.secondaryContactNumber = String(secondaryContactNumber).trim();
+        if (
+            raw.headOfficeContactNumber !== undefined ||
+            raw.restaurantContactNumber !== undefined ||
+            raw.businessContactNumber !== undefined ||
+            raw.secondaryContactNumber !== undefined
+        ) {
+            const value = String(body.headOfficeContactNumber || "").trim();
+            update.restaurantContactNumber = value;
+            update.secondaryContactNumber = value;
         }
 
-        if (headAddress !== undefined) {
-            update.headAddress = String(headAddress).trim();
+        if (
+            raw.headOfficeMail !== undefined ||
+            raw.restaurantBusinessEmail !== undefined ||
+            raw.businessEmail !== undefined
+        ) {
+            const email = body.headOfficeMail
+                ? String(body.headOfficeMail).toLowerCase().trim()
+                : "";
+            if (email && !isValidEmail(email)) {
+                return res.status(400).json({
+                    success: false,
+                    message: "Invalid headOfficeMail",
+                });
+            }
+            update.restaurantBusinessEmail = email;
         }
 
-        if (country !== undefined) {
-            update.country = String(country).trim();
+        if (
+            raw.businessRegistrationNumber !== undefined ||
+            raw.registrationNumber !== undefined
+        ) {
+            update.businessRegistrationNumber = String(
+                body.businessRegistrationNumber || ""
+            ).trim();
         }
 
-        if (province !== undefined) {
-            update.province = String(province).trim();
+        if (raw.ntnNumber !== undefined || raw.ntn !== undefined) {
+            update.ntnNumber = String(body.ntnNumber || "").trim();
         }
 
-        if (city !== undefined) {
-            update.city = String(city).trim();
+        if (
+            raw.headOfficeAddress !== undefined ||
+            raw.completeAddress !== undefined ||
+            raw.headAddress !== undefined ||
+            raw.address !== undefined
+        ) {
+            update.headAddress = String(body.headOfficeAddress || "").trim();
         }
 
-        if (district !== undefined) {
-            update.district = String(district).trim();
+        if (raw.country !== undefined) {
+            update.country = String(raw.country).trim();
         }
 
-        if (postalCode !== undefined) {
-            update.postalCode = String(postalCode).trim();
+        if (raw.province !== undefined) {
+            update.province = String(raw.province).trim();
         }
 
-        if (businessType !== undefined) {
-            update.businessType = String(businessType).trim();
+        if (
+            raw.headOfficeCityName !== undefined ||
+            raw.city !== undefined
+        ) {
+            update.city = String(body.headOfficeCityName || "").trim();
         }
 
-        if (currency !== undefined) {
-            const normalizedCurrency = normalizeCurrencyCode(currency);
+        if (
+            raw.headOfficeDistrict !== undefined ||
+            raw.district !== undefined
+        ) {
+            update.district = String(body.headOfficeDistrict || "").trim();
+        }
+
+        if (raw.postalCode !== undefined) {
+            update.postalCode = String(raw.postalCode || "").trim();
+        }
+
+        if (raw.businessType !== undefined) {
+            update.businessType = String(raw.businessType).trim();
+        }
+
+        if (raw.currency !== undefined) {
+            const normalizedCurrency = normalizeCurrencyCode(raw.currency);
 
             if (!normalizedCurrency) {
                 return res.status(400).json({
@@ -278,8 +330,56 @@ const updateMerchant = async (req, res) => {
             update.currency = normalizedCurrency;
         }
 
-        if (isActive !== undefined) {
-            update.isActive = isActive === true || isActive === "true";
+        if (raw.accountStatus !== undefined || raw.isActive !== undefined) {
+            update.isActive = parseAccountStatus(
+                body.accountStatus,
+                merchant.isActive !== false
+            );
+        }
+
+        if (
+            raw.longitude !== undefined ||
+            raw.long !== undefined ||
+            raw.lng !== undefined
+        ) {
+            if (
+                body.longitude === null ||
+                body.longitude === undefined ||
+                body.longitude === ""
+            ) {
+                update.longitude = null;
+            } else {
+                const longitude = Number(body.longitude);
+                if (!Number.isFinite(longitude)) {
+                    return res.status(400).json({
+                        success: false,
+                        message: "Invalid longitude",
+                    });
+                }
+                update.longitude = longitude;
+            }
+        }
+
+        if (
+            raw.latitude !== undefined ||
+            raw.lat !== undefined
+        ) {
+            if (
+                body.latitude === null ||
+                body.latitude === undefined ||
+                body.latitude === ""
+            ) {
+                update.latitude = null;
+            } else {
+                const latitude = Number(body.latitude);
+                if (!Number.isFinite(latitude)) {
+                    return res.status(400).json({
+                        success: false,
+                        message: "Invalid latitude",
+                    });
+                }
+                update.latitude = latitude;
+            }
         }
 
         if (Object.keys(update).length === 0) {
@@ -310,7 +410,8 @@ const updateMerchant = async (req, res) => {
         if (error?.code === 11000) {
             return res.status(409).json({
                 success: false,
-                message: "Merchant with this name, email, CNIC, or domain already exists",
+                message:
+                    "Merchant with this name, email, CNIC, or domain already exists",
             });
         }
 
