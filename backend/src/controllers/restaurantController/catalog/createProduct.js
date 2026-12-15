@@ -33,21 +33,62 @@ const VALID_DAYS = [
     "sunday",
 ];
 
+const normalizeImageUrl = (raw) => {
+    if (raw === undefined || raw === null || raw === "") return "";
+    if (Array.isArray(raw)) {
+        return String(raw[0] || "").trim();
+    }
+    return String(raw).trim();
+};
+
+const VALID_DISCOUNT_TYPES = [
+    "promo",
+    "seasonal",
+    "happy_hour",
+    "clearance",
+    "launch",
+    "loyalty",
+    "flash",
+    "festival",
+    "other",
+];
+
+const normalizeDiscountType = (raw, { requiredWhenDiscount = false, discount = 0 } = {}) => {
+    const value = String(raw || "")
+        .trim()
+        .toLowerCase()
+        .replace(/\s+/g, "_");
+
+    if (!value) {
+        if (requiredWhenDiscount && Number(discount) > 0) {
+            throw new Error(
+                "discountType is required when discount is greater than 0 (promo, seasonal, happy_hour, clearance, launch, loyalty, flash, festival, other)"
+            );
+        }
+        return "";
+    }
+
+    if (!VALID_DISCOUNT_TYPES.includes(value)) {
+        throw new Error(
+            `Invalid discountType "${raw}". Use: promo, seasonal, happy_hour, clearance, launch, loyalty, flash, festival, other`
+        );
+    }
+
+    return value;
+};
+
 const normalizeVariants = (raw) => {
+    if (raw === undefined || raw === null || raw === "") return [];
+
     const variants = parseJsonField(raw, []);
     if (!Array.isArray(variants)) throw new Error("Variants must be an array");
 
     return variants.map((variant) => {
         const name = String(variant?.name || variant?.size || "").trim();
-        const price = Number(variant?.price);
-
         if (!name) throw new Error("Each variant must have a name");
-        if (Number.isNaN(price) || price < 0) {
-            throw new Error(`Invalid price for variant "${name}"`);
-        }
 
         const pricing = resolvePricing({
-            price,
+            price: variant?.price,
             discount: variant?.discount,
             discountPercent: variant?.discountPercent,
             discountPrice: variant?.discountPrice,
@@ -57,16 +98,127 @@ const normalizeVariants = (raw) => {
             throw new Error(`${pricing.error} for variant "${name}"`);
         }
 
+        const calories =
+            variant?.calories === undefined ||
+            variant?.calories === null ||
+            variant?.calories === ""
+                ? null
+                : Number(variant.calories);
+        if (calories !== null && (Number.isNaN(calories) || calories < 0)) {
+            throw new Error(`Invalid calories for variant "${name}"`);
+        }
+
+        const preparationTime =
+            variant?.preparationTime === undefined ||
+            variant?.preparationTime === null ||
+            variant?.preparationTime === ""
+                ? null
+                : Number(variant.preparationTime);
+        if (
+            preparationTime !== null &&
+            (Number.isNaN(preparationTime) || preparationTime < 0)
+        ) {
+            throw new Error(`Invalid preparationTime for variant "${name}"`);
+        }
+
+        let discountType = "";
+        try {
+            discountType = normalizeDiscountType(variant?.discountType, {
+                requiredWhenDiscount: true,
+                discount: pricing.discount,
+            });
+        } catch (error) {
+            throw new Error(`${error.message} for variant "${name}"`);
+        }
+
         return {
             name,
             size: String(variant?.size || "").trim(),
             portion: String(variant?.portion || "").trim(),
+            image: normalizeImageUrl(variant?.image || variant?.img),
             price: pricing.price,
             discount: pricing.discount,
+            discountType,
+            calories,
+            preparationTime,
             sku: variant?.sku ? String(variant.sku).trim().toUpperCase() : "",
             isActive: parseBoolean(variant?.isActive, true),
+            _finalPrice: pricing.finalPrice,
         };
     });
+};
+
+const stripVariantHelpers = (variants = []) =>
+    variants.map(({ _finalPrice, ...variant }) => variant);
+
+const syncProductPriceFromVariants = (variants = []) => {
+    const active = variants.filter((v) => v.isActive !== false);
+    const list = active.length ? active : variants;
+
+    if (!list.length) {
+        return { price: 0, discount: 0, discountType: "" };
+    }
+
+    let cheapest = list[0];
+    for (const variant of list) {
+        const finalPrice =
+            variant._finalPrice !== undefined
+                ? variant._finalPrice
+                : resolvePricing({
+                      price: variant.price,
+                      discount: variant.discount,
+                  }).finalPrice;
+
+        const cheapestFinal =
+            cheapest._finalPrice !== undefined
+                ? cheapest._finalPrice
+                : resolvePricing({
+                      price: cheapest.price,
+                      discount: cheapest.discount,
+                  }).finalPrice;
+
+        if (finalPrice < cheapestFinal) {
+            cheapest = variant;
+        }
+    }
+
+    return {
+        price: cheapest.price ?? 0,
+        discount: cheapest.discount ?? 0,
+        discountType: cheapest.discountType || "",
+    };
+};
+
+const VALID_ADDON_UNITS = [
+    "pc",
+    "pcs",
+    "piece",
+    "pieces",
+    "kg",
+    "g",
+    "ml",
+    "l",
+    "liter",
+    "litre",
+    "portion",
+    "pack",
+    "cup",
+    "slice",
+];
+
+const normalizeAddonUnit = (raw) => {
+    const unit = String(raw || "pc")
+        .trim()
+        .toLowerCase();
+    if (!unit) return "pc";
+    if (!VALID_ADDON_UNITS.includes(unit)) {
+        throw new Error(
+            `Invalid addon unit "${raw}". Use: pc, kg, g, ml, l, portion, pack, cup, slice`
+        );
+    }
+    if (unit === "pcs" || unit === "piece" || unit === "pieces") return "pc";
+    if (unit === "liter" || unit === "litre") return "l";
+    return unit;
 };
 
 const normalizeAddons = (raw) => {
@@ -82,9 +234,19 @@ const normalizeAddons = (raw) => {
             throw new Error(`Invalid price for add-on "${name}"`);
         }
 
+        const unitQuantity = Number(
+            addon?.unitQuantity ?? addon?.quantity ?? 1
+        );
+        if (Number.isNaN(unitQuantity) || unitQuantity < 0) {
+            throw new Error(`Invalid unitQuantity for add-on "${name}"`);
+        }
+
         return {
             name,
             price,
+            image: normalizeImageUrl(addon?.image || addon?.img),
+            unit: normalizeAddonUnit(addon?.unit),
+            unitQuantity: unitQuantity || 1,
             isActive: parseBoolean(addon?.isActive, true),
             isRequired: parseBoolean(addon?.isRequired, false),
             maxQuantity: Math.max(1, Number(addon?.maxQuantity) || 1),
@@ -92,7 +254,47 @@ const normalizeAddons = (raw) => {
     });
 };
 
+const normalizeExtras = (raw) => {
+    if (raw === undefined || raw === null || raw === "") return [];
+
+    const extras = parseJsonField(raw, []);
+    if (!Array.isArray(extras)) throw new Error("Extras must be an array");
+
+    return extras.map((extra) => {
+        const name = String(extra?.name || "").trim();
+        const price = Number(extra?.price ?? 0);
+
+        if (!name) throw new Error("Each extra must have a name");
+        if (Number.isNaN(price) || price < 0) {
+            throw new Error(`Invalid price for extra "${name}"`);
+        }
+
+        const unitQuantity = Number(
+            extra?.unitQuantity ?? extra?.quantity ?? 1
+        );
+        if (Number.isNaN(unitQuantity) || unitQuantity < 0) {
+            throw new Error(`Invalid unitQuantity for extra "${name}"`);
+        }
+
+        return {
+            name,
+            price,
+            image: normalizeImageUrl(extra?.image || extra?.img),
+            description: extra?.description
+                ? String(extra.description).trim()
+                : "",
+            unit: normalizeAddonUnit(extra?.unit),
+            unitQuantity: unitQuantity || 1,
+            isActive: parseBoolean(extra?.isActive, true),
+            isRequired: parseBoolean(extra?.isRequired, false),
+            maxQuantity: Math.max(1, Number(extra?.maxQuantity) || 1),
+        };
+    });
+};
+
 const normalizeIngredients = (raw) => {
+    if (raw === undefined || raw === null || raw === "") return [];
+
     const ingredients = parseJsonField(raw, []);
     if (!Array.isArray(ingredients)) {
         throw new Error("Ingredients must be an array");
@@ -102,20 +304,17 @@ const normalizeIngredients = (raw) => {
         const name = String(item?.name || "").trim();
         if (!name) throw new Error("Each ingredient must have a name");
 
+        const quantity = Number(item?.quantity);
+        if (Number.isNaN(quantity) || quantity < 0) {
+            throw new Error(`Invalid quantity for ingredient "${name}"`);
+        }
+
         return {
             name,
-            quantity: Number(item?.quantity) || 0,
-            unit: String(item?.unit || "").trim(),
+            quantity,
+            unit: String(item?.unit || "pc").trim().toLowerCase() || "pc",
         };
     });
-};
-
-const normalizeImageUrl = (raw) => {
-    if (raw === undefined || raw === null || raw === "") return "";
-    if (Array.isArray(raw)) {
-        return String(raw[0] || "").trim();
-    }
-    return String(raw).trim();
 };
 
 const normalizeDays = (raw) => {
@@ -199,20 +398,6 @@ const createProduct = async (req, res) => {
             return res.status(400).json({
                 success: false,
                 message: "SKU is required",
-            });
-        }
-
-        const pricing = resolvePricing({
-            price,
-            discount,
-            discountPercent,
-            discountPrice,
-        });
-
-        if (pricing.error) {
-            return res.status(400).json({
-                success: false,
-                message: pricing.error,
             });
         }
 
@@ -383,7 +568,7 @@ const createProduct = async (req, res) => {
 
         let variants = [];
         let addons = [];
-        let ingredients = [];
+        let extras = [];
         let availableDays = [];
         let allergens = [];
         let tags = [];
@@ -391,7 +576,7 @@ const createProduct = async (req, res) => {
         try {
             variants = normalizeVariants(req.body.variants);
             addons = normalizeAddons(req.body.addons);
-            ingredients = normalizeIngredients(req.body.ingredients);
+            extras = normalizeExtras(req.body.extras);
             availableDays = normalizeDays(req.body.availableDays);
             allergens = normalizeAllergens(req.body.allergens);
 
@@ -403,6 +588,85 @@ const createProduct = async (req, res) => {
                 success: false,
                 message: parseError.message,
             });
+        }
+
+        let productPrice = 0;
+        let productDiscount = 0;
+        let productDiscountType = "";
+        let productCalories = null;
+        let productPreparationTime = null;
+        let storedVariants = [];
+
+        if (variants.length) {
+            // Variant mode: price/discount/calories/prepTime live on each variant
+            const productPricing = syncProductPriceFromVariants(variants);
+            productPrice = productPricing.price;
+            productDiscount = productPricing.discount;
+            productDiscountType = productPricing.discountType || "";
+            storedVariants = stripVariantHelpers(variants);
+        } else {
+            // Simple mode: top-level price + discount (+ optional calories/prepTime)
+            const pricing = resolvePricing({
+                price,
+                discount,
+                discountPercent,
+                discountPrice,
+            });
+
+            if (pricing.error) {
+                return res.status(400).json({
+                    success: false,
+                    message: pricing.error,
+                });
+            }
+
+            try {
+                productDiscountType = normalizeDiscountType(
+                    req.body.discountType,
+                    {
+                        requiredWhenDiscount: true,
+                        discount: pricing.discount,
+                    }
+                );
+            } catch (error) {
+                return res.status(400).json({
+                    success: false,
+                    message: error.message,
+                });
+            }
+
+            productPrice = pricing.price;
+            productDiscount = pricing.discount;
+
+            if (
+                calories !== undefined &&
+                calories !== null &&
+                calories !== ""
+            ) {
+                const parsedCalories = Number(calories);
+                if (Number.isNaN(parsedCalories) || parsedCalories < 0) {
+                    return res.status(400).json({
+                        success: false,
+                        message: "Invalid calories",
+                    });
+                }
+                productCalories = parsedCalories;
+            }
+
+            if (
+                preparationTime !== undefined &&
+                preparationTime !== null &&
+                preparationTime !== ""
+            ) {
+                const parsedPrep = Number(preparationTime);
+                if (Number.isNaN(parsedPrep) || parsedPrep < 0) {
+                    return res.status(400).json({
+                        success: false,
+                        message: "Invalid preparationTime",
+                    });
+                }
+                productPreparationTime = parsedPrep;
+            }
         }
 
         tags = mergeTagsWithFlags({
@@ -431,31 +695,22 @@ const createProduct = async (req, res) => {
             description: description ? String(description).trim() : "",
             image: normalizeImageUrl(req.body.image || req.body.img),
             tags,
-            price: pricing.price,
-            discount: pricing.discount,
-            variants,
+            price: productPrice,
+            discount: productDiscount,
+            discountType: productDiscountType,
+            variants: storedVariants,
             addons,
+            extras,
             availabilityStatus: synced.availabilityStatus || status,
             availableDays,
             availableFrom: availableFrom ? String(availableFrom).trim() : "",
             availableTo: availableTo ? String(availableTo).trim() : "",
-            ingredients,
-            stockQuantity:
-                stockQuantity === undefined || stockQuantity === ""
-                    ? 0
-                    : Number(stockQuantity) || 0,
+            ingredients: [],
+            stockQuantity: 0,
             recipe: recipe ? String(recipe).trim() : "",
-            calories:
-                calories === undefined || calories === "" || calories === null
-                    ? null
-                    : Number(calories),
+            calories: productCalories,
             allergens,
-            preparationTime:
-                preparationTime === undefined ||
-                preparationTime === "" ||
-                preparationTime === null
-                    ? null
-                    : Number(preparationTime),
+            preparationTime: productPreparationTime,
             notes: notes ? String(notes).trim() : "",
             isFeatured: synced.isFeatured,
             isRecommended: synced.isRecommended,
@@ -527,8 +782,12 @@ export default createProduct;
 export {
     normalizeVariants,
     normalizeAddons,
+    normalizeExtras,
     normalizeIngredients,
     normalizeImageUrl,
     normalizeDays,
     normalizeAllergens,
+    normalizeDiscountType,
+    syncProductPriceFromVariants,
+    stripVariantHelpers,
 };

@@ -107,10 +107,31 @@ const formatProduct = (
             ? creatorsMap.get(String(product.createdBy)) || null
             : null;
 
-    const pricing = formatPricingFields(product);
     const branch = buildProductBranchArray(product, liveAllBranches);
+    const variants = (product.variants || []).map((variant) => {
+        const vp = formatVariantPricing(variant);
+        return {
+            id: variant._id,
+            name: variant.name,
+            size: variant.size || "",
+            portion: variant.portion || "",
+            image: variant.image || "",
+            price: vp.price,
+            discount: vp.discount,
+            discountType: variant.discountType || "",
+            finalPrice: vp.finalPrice,
+            hasDiscount: vp.hasDiscount,
+            discountAmount: vp.discountAmount,
+            discountPercent: vp.discountPercent,
+            calories: variant.calories ?? null,
+            preparationTime: variant.preparationTime ?? null,
+            sku: variant.sku || "",
+            isActive: variant.isActive !== false,
+        };
+    });
 
-    return {
+    const hasVariants = variants.length > 0;
+    const base = {
         id: product._id,
         merchantId: product.merchantId,
         bussinessId: product.bussinessId,
@@ -131,36 +152,29 @@ const formatProduct = (
         description: product.description || "",
         image: product.image || "",
         tags,
-        price: pricing.price,
-        discount: pricing.discount,
-        finalPrice: pricing.finalPrice,
-        hasDiscount: pricing.hasDiscount,
-        discountAmount: pricing.discountAmount,
-        discountPercent: pricing.discountPercent,
-        variants: (product.variants || []).map((variant) => {
-            const vp = formatVariantPricing(variant);
-            return {
-                id: variant._id,
-                name: variant.name,
-                size: variant.size || "",
-                portion: variant.portion || "",
-                price: vp.price,
-                discount: vp.discount,
-                finalPrice: vp.finalPrice,
-                hasDiscount: vp.hasDiscount,
-                discountAmount: vp.discountAmount,
-                discountPercent: vp.discountPercent,
-                sku: variant.sku || "",
-                isActive: variant.isActive !== false,
-            };
-        }),
+        variants,
         addons: (product.addons || []).map((addon) => ({
             id: addon._id,
             name: addon.name,
             price: addon.price ?? 0,
+            image: addon.image || "",
+            unit: addon.unit || "pc",
+            unitQuantity: addon.unitQuantity ?? 1,
             isActive: addon.isActive !== false,
             isRequired: addon.isRequired === true,
             maxQuantity: addon.maxQuantity ?? 1,
+        })),
+        extras: (product.extras || []).map((extra) => ({
+            id: extra._id,
+            name: extra.name,
+            price: extra.price ?? 0,
+            image: extra.image || "",
+            description: extra.description || "",
+            unit: extra.unit || "pc",
+            unitQuantity: extra.unitQuantity ?? 1,
+            isActive: extra.isActive !== false,
+            isRequired: extra.isRequired === true,
+            maxQuantity: extra.maxQuantity ?? 1,
         })),
         availabilityStatus: product.availabilityStatus || "available",
         availableDays: Array.isArray(product.availableDays)
@@ -168,17 +182,8 @@ const formatProduct = (
             : [],
         availableFrom: product.availableFrom || "",
         availableTo: product.availableTo || "",
-        ingredients: (product.ingredients || []).map((item) => ({
-            id: item._id,
-            name: item.name,
-            quantity: item.quantity ?? 0,
-            unit: item.unit || "",
-        })),
-        stockQuantity: product.stockQuantity ?? 0,
         recipe: product.recipe || "",
-        calories: product.calories ?? null,
         allergens: Array.isArray(product.allergens) ? product.allergens : [],
-        preparationTime: product.preparationTime ?? null,
         notes: product.notes || "",
         isFeatured:
             product.isFeatured === true ||
@@ -193,6 +198,26 @@ const formatProduct = (
         createdAt: product.createdAt,
         updatedAt: product.updatedAt,
     };
+
+    // Simple mode → product-level price/discount/calories/prepTime
+    // Variant mode → those fields only on each variant
+    if (!hasVariants) {
+        const pricing = formatPricingFields(product);
+        return {
+            ...base,
+            price: pricing.price,
+            discount: pricing.discount,
+            discountType: product.discountType || "",
+            finalPrice: pricing.finalPrice,
+            hasDiscount: pricing.hasDiscount,
+            discountAmount: pricing.discountAmount,
+            discountPercent: pricing.discountPercent,
+            calories: product.calories ?? null,
+            preparationTime: product.preparationTime ?? null,
+        };
+    }
+
+    return base;
 };
 
 export { buildProductBranchArray };

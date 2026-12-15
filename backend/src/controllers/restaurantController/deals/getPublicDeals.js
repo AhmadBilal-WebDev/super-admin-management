@@ -4,8 +4,23 @@ import findMerchantByDomain from "../../../utils/restaurantUtils/findMerchantByD
 import {
     resolveBranchForMerchant,
     buildBranchVisibilityFilter,
+    getMerchantBranches,
 } from "../../../utils/restaurantUtils/catalogScope.js";
 
+const pickValue = (...values) => {
+    for (const value of values) {
+        if (value === undefined || value === null) continue;
+        const text = String(Array.isArray(value) ? value[0] : value).trim();
+        if (text) return text;
+    }
+    return "";
+};
+
+/**
+ * Public deals — no auth.
+ * Requires frontendDomainUrl + branchName (or branchId).
+ * Returns: that branch's deals + showAllBranches deals.
+ */
 const getPublicDeals = async (req, res) => {
     try {
         const merchantResult = await findMerchantByDomain(req);
@@ -20,34 +35,57 @@ const getPublicDeals = async (req, res) => {
         const { merchant } = merchantResult;
         const now = new Date();
 
-        const branchId = req.query?.branchId;
-        const branchName = req.query?.branchName;
-        let branch = null;
+        const branchId = pickValue(
+            req.body?.branchId,
+            req.body?.branch_id,
+            req.query?.branchId,
+            req.query?.branch_id
+        );
+        const branchName = pickValue(
+            req.body?.branchName,
+            req.body?.branch,
+            req.query?.branchName,
+            req.query?.branch
+        );
 
-        if (branchId || branchName) {
-            const branchResult = await resolveBranchForMerchant(merchant, {
-                branchId,
-                branchName,
+        if (!branchId && !branchName) {
+            return res.status(400).json({
+                success: false,
+                message: "branchName (or branchId) is required",
             });
-
-            if (branchResult.error) {
-                return res.status(branchResult.error.status).json({
-                    success: false,
-                    message: branchResult.error.message,
-                });
-            }
-
-            branch = branchResult.branch;
         }
 
+        const branchResult = await resolveBranchForMerchant(merchant, {
+            branchId: branchId || undefined,
+            branchName: branchName || undefined,
+        });
+
+        if (branchResult.error) {
+            return res.status(branchResult.error.status).json({
+                success: false,
+                message: branchResult.error.message,
+            });
+        }
+
+        const branch = branchResult.branch;
+
+        if (branch.isActive === false) {
+            return res.status(400).json({
+                success: false,
+                message: "This branch is inactive",
+            });
+        }
+
+        // Only this branch + deals marked showAllBranches
         const filter = buildBranchVisibilityFilter({
             merchantId: merchant._id,
             branch,
-            showAllOnly: !branch,
+            showAllOnly: false,
         });
 
         filter.isActive = true;
-        filter.$and = [
+
+        const dateClause = [
             {
                 $or: [{ startDate: null }, { startDate: { $lte: now } }],
             },
@@ -56,28 +94,45 @@ const getPublicDeals = async (req, res) => {
             },
         ];
 
-        if (req.query.tag) {
-            filter.tags = String(req.query.tag).trim().toLowerCase();
+        if (filter.$or) {
+            filter.$and = [{ $or: filter.$or }, ...dateClause];
+            delete filter.$or;
+        } else {
+            filter.$and = dateClause;
         }
 
-        const deals = await Deal.find(filter).sort({
-            displayOrder: 1,
-            createdAt: -1,
-        });
+        const tag = pickValue(req.body?.tag, req.query?.tag);
+        if (tag) {
+            filter.tags = tag.toLowerCase();
+        }
+
+        const [deals, merchantBranches] = await Promise.all([
+            Deal.find(filter).sort({
+                displayOrder: 1,
+                createdAt: -1,
+            }),
+            getMerchantBranches(merchant._id),
+        ]);
+
+        // Response branch list = only the requested branch (not every store)
+        const liveAllBranches = {
+            branches: merchantBranches.filter(
+                (item) => String(item.id) === String(branch._id)
+            ),
+        };
 
         return res.status(200).json({
             success: true,
             message: "Deals fetched successfully",
             count: deals.length,
             frontendDomainUrl: merchant.frontendDomainUrl,
-            branch: branch
-                ? {
-                      id: branch._id,
-                      name: branch.name,
-                      branchCode: branch.branchCode,
-                  }
-                : null,
-            deals: deals.map(formatDeal),
+            branch: {
+                id: branch._id,
+                name: branch.name,
+                slug: branch.slug || "",
+                branchCode: branch.branchCode || "",
+            },
+            deals: deals.map((deal) => formatDeal(deal, liveAllBranches)),
         });
     } catch (error) {
         console.error("Get public deals error:", error);

@@ -24,10 +24,13 @@ import {
 import {
     normalizeVariants,
     normalizeAddons,
-    normalizeIngredients,
+    normalizeExtras,
     normalizeImageUrl,
     normalizeDays,
     normalizeAllergens,
+    normalizeDiscountType,
+    syncProductPriceFromVariants,
+    stripVariantHelpers,
 } from "./createProduct.js";
 import { loadCatalogCreatorProfiles } from "../../../utils/restaurantUtils/catalogCreatorMeta.js";
 import { resolvePricing } from "../../../utils/restaurantUtils/productPricing.js";
@@ -256,13 +259,14 @@ const updateProduct = async (req, res) => {
             update.description = String(body.description || "").trim();
         }
 
-        // Pricing: price + discount% → finalPrice (same as create)
         if (
             body.price !== undefined ||
             body.discount !== undefined ||
             body.discountPercent !== undefined ||
             body.discountPrice !== undefined
         ) {
+            // Only apply top-level price when not switching to / already using variants
+            // (variants block below overrides this when variants are sent)
             const pricing = resolvePricing({
                 price:
                     body.price !== undefined ? body.price : product.price,
@@ -285,6 +289,35 @@ const updateProduct = async (req, res) => {
 
             update.price = pricing.price;
             update.discount = pricing.discount;
+
+            try {
+                update.discountType = normalizeDiscountType(
+                    body.discountType !== undefined
+                        ? body.discountType
+                        : product.discountType,
+                    {
+                        requiredWhenDiscount: true,
+                        discount: pricing.discount,
+                    }
+                );
+            } catch (error) {
+                return res.status(400).json({
+                    success: false,
+                    message: error.message,
+                });
+            }
+        } else if (body.discountType !== undefined) {
+            try {
+                update.discountType = normalizeDiscountType(body.discountType, {
+                    requiredWhenDiscount: true,
+                    discount: product.discount ?? 0,
+                });
+            } catch (error) {
+                return res.status(400).json({
+                    success: false,
+                    message: error.message,
+                });
+            }
         }
 
         if (body.availabilityStatus !== undefined) {
@@ -309,29 +342,33 @@ const updateProduct = async (req, res) => {
             update.availableTo = String(body.availableTo || "").trim();
         }
 
-        if (body.stockQuantity !== undefined) {
-            update.stockQuantity =
-                body.stockQuantity === ""
-                    ? 0
-                    : Number(body.stockQuantity) || 0;
-        }
-
         if (body.recipe !== undefined) {
             update.recipe = String(body.recipe || "").trim();
         }
 
-        if (body.calories !== undefined) {
-            update.calories =
-                body.calories === "" || body.calories === null
-                    ? null
-                    : Number(body.calories);
+        // Product-level calories/prepTime only when not using variants
+        if (body.calories !== undefined && body.variants === undefined) {
+            const nextVariants = product.variants || [];
+            if (!nextVariants.length) {
+                update.calories =
+                    body.calories === "" || body.calories === null
+                        ? null
+                        : Number(body.calories);
+            }
         }
 
-        if (body.preparationTime !== undefined) {
-            update.preparationTime =
-                body.preparationTime === "" || body.preparationTime === null
-                    ? null
-                    : Number(body.preparationTime);
+        if (
+            body.preparationTime !== undefined &&
+            body.variants === undefined
+        ) {
+            const nextVariants = product.variants || [];
+            if (!nextVariants.length) {
+                update.preparationTime =
+                    body.preparationTime === "" ||
+                    body.preparationTime === null
+                        ? null
+                        : Number(body.preparationTime);
+            }
         }
 
         if (body.notes !== undefined) {
@@ -351,13 +388,56 @@ const updateProduct = async (req, res) => {
 
         try {
             if (body.variants !== undefined) {
-                update.variants = normalizeVariants(body.variants);
+                const variants = normalizeVariants(body.variants);
+                update.variants = stripVariantHelpers(variants);
+
+                if (variants.length) {
+                    const productPricing =
+                        syncProductPriceFromVariants(variants);
+                    update.price = productPricing.price;
+                    update.discount = productPricing.discount;
+                    update.discountType = productPricing.discountType || "";
+                    update.calories = null;
+                    update.preparationTime = null;
+                } else {
+                    // Cleared variants → simple mode
+                    if (body.price === undefined && update.price === undefined) {
+                        const pricing = resolvePricing({
+                            price: product.price,
+                            discount: product.discount ?? 0,
+                        });
+                        if (pricing.error) {
+                            return res.status(400).json({
+                                success: false,
+                                message:
+                                    "Simple price is required when variants are empty",
+                            });
+                        }
+                        update.price = pricing.price;
+                        update.discount = pricing.discount;
+                    }
+
+                    if (body.calories !== undefined) {
+                        update.calories =
+                            body.calories === "" || body.calories === null
+                                ? null
+                                : Number(body.calories);
+                    }
+
+                    if (body.preparationTime !== undefined) {
+                        update.preparationTime =
+                            body.preparationTime === "" ||
+                            body.preparationTime === null
+                                ? null
+                                : Number(body.preparationTime);
+                    }
+                }
             }
             if (body.addons !== undefined) {
                 update.addons = normalizeAddons(body.addons);
             }
-            if (body.ingredients !== undefined) {
-                update.ingredients = normalizeIngredients(body.ingredients);
+            if (body.extras !== undefined) {
+                update.extras = normalizeExtras(body.extras);
             }
             if (body.image !== undefined || body.img !== undefined) {
                 update.image = normalizeImageUrl(

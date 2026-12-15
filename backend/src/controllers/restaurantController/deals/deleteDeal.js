@@ -4,11 +4,31 @@ import formatDeal from "../../../utils/restaurantUtils/formatDeal.js";
 import {
     assertCatalogPermission,
     getCatalogActor,
+    getMerchantBranches,
 } from "../../../utils/restaurantUtils/catalogScope.js";
 import {
     assertOwnerDomain,
     getFrontendDomainFromRequest,
 } from "../../../utils/restaurantUtils/findManageableStaff.js";
+
+const collectDealImages = (deal) => {
+    const images = [];
+
+    if (deal.image) images.push(deal.image);
+
+    for (const variant of deal.variants || []) {
+        if (variant.image) images.push(variant.image);
+        for (const item of variant.items || []) {
+            if (item.image) images.push(item.image);
+        }
+    }
+
+    for (const addon of deal.addons || []) {
+        if (addon.image) images.push(addon.image);
+    }
+
+    return [...new Set(images.filter(Boolean))];
+};
 
 const deleteDeal = async (req, res) => {
     try {
@@ -51,12 +71,14 @@ const deleteDeal = async (req, res) => {
             });
         }
 
-        const image = deal.image || "";
-        const deleted = formatDeal(deal);
+        const merchantBranches = await getMerchantBranches(owner._id);
+        const liveAllBranches = { branches: merchantBranches };
+        const deleted = formatDeal(deal, liveAllBranches);
+        const images = collectDealImages(deal);
 
         await deal.deleteOne();
 
-        if (image) {
+        for (const image of images) {
             try {
                 await deleteCloudinaryImage(image);
             } catch (cloudinaryError) {

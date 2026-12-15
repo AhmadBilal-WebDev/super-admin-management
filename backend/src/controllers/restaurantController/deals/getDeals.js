@@ -5,8 +5,8 @@ import {
     parseBoolean,
     resolveCatalogListScope,
     buildBranchVisibilityFilter,
+    getMerchantBranches,
 } from "../../../utils/restaurantUtils/catalogScope.js";
-import { getCatalogTagCatalog } from "../../../constants/restaurantConstant/catalogTags.js";
 
 const getDeals = async (req, res) => {
     try {
@@ -64,25 +64,22 @@ const getDeals = async (req, res) => {
             }
         }
 
-        const deals = await Deal.find(filter).sort({
-            displayOrder: 1,
-            createdAt: -1,
-        });
+        const [deals, merchantBranches] = await Promise.all([
+            Deal.find(filter).sort({
+                displayOrder: 1,
+                createdAt: -1,
+            }),
+            getMerchantBranches(scope.owner._id),
+        ]);
+
+        const liveAllBranches = { branches: merchantBranches };
 
         return res.status(200).json({
             success: true,
             message: "Deals fetched successfully",
             count: deals.length,
             frontendDomainUrl: scope.owner.frontendDomainUrl,
-            branch: scope.branch
-                ? {
-                      id: scope.branch._id,
-                      name: scope.branch.name,
-                      branchCode: scope.branch.branchCode,
-                  }
-                : null,
-            // availableTags: getCatalogTagCatalog(),
-            deals: deals.map(formatDeal),
+            deals: deals.map((deal) => formatDeal(deal, liveAllBranches)),
         });
     } catch (error) {
         console.error("Get deals error:", error);
