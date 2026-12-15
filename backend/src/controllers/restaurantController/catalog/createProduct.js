@@ -77,6 +77,23 @@ const normalizeDiscountType = (raw, { requiredWhenDiscount = false, discount = 0
     return value;
 };
 
+const normalizeDays = (raw) => {
+    if (raw === undefined || raw === null || raw === "") return [];
+    const parsed = parseJsonField(raw, raw);
+    const list = Array.isArray(parsed) ? parsed : [parsed];
+
+    return list
+        .map((day) => String(day).trim().toLowerCase())
+        .filter((day) => VALID_DAYS.includes(day));
+};
+
+const normalizeAllergens = (raw) => {
+    if (raw === undefined || raw === null || raw === "") return [];
+    const parsed = parseJsonField(raw, raw);
+    const list = Array.isArray(parsed) ? parsed : [parsed];
+    return list.map((item) => String(item).trim()).filter(Boolean);
+};
+
 const normalizeVariants = (raw) => {
     if (raw === undefined || raw === null || raw === "") return [];
 
@@ -141,6 +158,18 @@ const normalizeVariants = (raw) => {
             discountType,
             calories,
             preparationTime,
+            availableDays: normalizeDays(
+                variant?.availableDays ?? variant?.days
+            ),
+            availableFrom: String(
+                variant?.availableFrom ?? variant?.hoursFrom ?? ""
+            ).trim(),
+            availableTo: String(
+                variant?.availableTo ?? variant?.hoursTo ?? ""
+            ).trim(),
+            recipe: String(variant?.recipe || "").trim(),
+            notes: String(variant?.notes || "").trim(),
+            allergens: normalizeAllergens(variant?.allergens),
             sku: variant?.sku ? String(variant.sku).trim().toUpperCase() : "",
             isActive: parseBoolean(variant?.isActive, true),
             _finalPrice: pricing.finalPrice,
@@ -315,23 +344,6 @@ const normalizeIngredients = (raw) => {
             unit: String(item?.unit || "pc").trim().toLowerCase() || "pc",
         };
     });
-};
-
-const normalizeDays = (raw) => {
-    if (raw === undefined || raw === null || raw === "") return [];
-    const parsed = parseJsonField(raw, raw);
-    const list = Array.isArray(parsed) ? parsed : [parsed];
-
-    return list
-        .map((day) => String(day).trim().toLowerCase())
-        .filter((day) => VALID_DAYS.includes(day));
-};
-
-const normalizeAllergens = (raw) => {
-    if (raw === undefined || raw === null || raw === "") return [];
-    const parsed = parseJsonField(raw, raw);
-    const list = Array.isArray(parsed) ? parsed : [parsed];
-    return list.map((item) => String(item).trim()).filter(Boolean);
 };
 
 const createProduct = async (req, res) => {
@@ -577,8 +589,6 @@ const createProduct = async (req, res) => {
             variants = normalizeVariants(req.body.variants);
             addons = normalizeAddons(req.body.addons);
             extras = normalizeExtras(req.body.extras);
-            availableDays = normalizeDays(req.body.availableDays);
-            allergens = normalizeAllergens(req.body.allergens);
 
             if (req.body.tags !== undefined) {
                 tags = normalizeCatalogTags(req.body.tags);
@@ -595,17 +605,23 @@ const createProduct = async (req, res) => {
         let productDiscountType = "";
         let productCalories = null;
         let productPreparationTime = null;
+        let productAvailableFrom = "";
+        let productAvailableTo = "";
+        let productRecipe = "";
+        let productNotes = "";
         let storedVariants = [];
 
         if (variants.length) {
-            // Variant mode: price/discount/calories/prepTime live on each variant
+            // Variant mode: price/discount/calories/prep/hours/days/recipe/notes/allergens on each variant
             const productPricing = syncProductPriceFromVariants(variants);
             productPrice = productPricing.price;
             productDiscount = productPricing.discount;
             productDiscountType = productPricing.discountType || "";
             storedVariants = stripVariantHelpers(variants);
+            availableDays = [];
+            allergens = [];
         } else {
-            // Simple mode: top-level price + discount (+ optional calories/prepTime)
+            // Simple mode: top-level price + meta fields
             const pricing = resolvePricing({
                 price,
                 discount,
@@ -628,6 +644,8 @@ const createProduct = async (req, res) => {
                         discount: pricing.discount,
                     }
                 );
+                availableDays = normalizeDays(req.body.availableDays);
+                allergens = normalizeAllergens(req.body.allergens);
             } catch (error) {
                 return res.status(400).json({
                     success: false,
@@ -637,6 +655,12 @@ const createProduct = async (req, res) => {
 
             productPrice = pricing.price;
             productDiscount = pricing.discount;
+            productAvailableFrom = availableFrom
+                ? String(availableFrom).trim()
+                : "";
+            productAvailableTo = availableTo ? String(availableTo).trim() : "";
+            productRecipe = recipe ? String(recipe).trim() : "";
+            productNotes = notes ? String(notes).trim() : "";
 
             if (
                 calories !== undefined &&
@@ -703,15 +727,15 @@ const createProduct = async (req, res) => {
             extras,
             availabilityStatus: synced.availabilityStatus || status,
             availableDays,
-            availableFrom: availableFrom ? String(availableFrom).trim() : "",
-            availableTo: availableTo ? String(availableTo).trim() : "",
+            availableFrom: productAvailableFrom,
+            availableTo: productAvailableTo,
             ingredients: [],
             stockQuantity: 0,
-            recipe: recipe ? String(recipe).trim() : "",
+            recipe: productRecipe,
             calories: productCalories,
             allergens,
             preparationTime: productPreparationTime,
-            notes: notes ? String(notes).trim() : "",
+            notes: productNotes,
             isFeatured: synced.isFeatured,
             isRecommended: synced.isRecommended,
             isActive: parseBoolean(req.body.isActive, true),

@@ -125,6 +125,16 @@ const formatProduct = (
             discountPercent: vp.discountPercent,
             calories: variant.calories ?? null,
             preparationTime: variant.preparationTime ?? null,
+            availableDays: Array.isArray(variant.availableDays)
+                ? variant.availableDays
+                : [],
+            availableFrom: variant.availableFrom || "",
+            availableTo: variant.availableTo || "",
+            recipe: variant.recipe || "",
+            notes: variant.notes || "",
+            allergens: Array.isArray(variant.allergens)
+                ? variant.allergens
+                : [],
             sku: variant.sku || "",
             isActive: variant.isActive !== false,
         };
@@ -177,14 +187,6 @@ const formatProduct = (
             maxQuantity: extra.maxQuantity ?? 1,
         })),
         availabilityStatus: product.availabilityStatus || "available",
-        availableDays: Array.isArray(product.availableDays)
-            ? product.availableDays
-            : [],
-        availableFrom: product.availableFrom || "",
-        availableTo: product.availableTo || "",
-        recipe: product.recipe || "",
-        allergens: Array.isArray(product.allergens) ? product.allergens : [],
-        notes: product.notes || "",
         isFeatured:
             product.isFeatured === true ||
             tags.some((tag) => tag.key === "featured"),
@@ -199,7 +201,7 @@ const formatProduct = (
         updatedAt: product.updatedAt,
     };
 
-    // Simple mode → product-level price/discount/calories/prepTime
+    // Simple mode → product-level price + calories/prep/hours/days/recipe/notes/allergens
     // Variant mode → those fields only on each variant
     if (!hasVariants) {
         const pricing = formatPricingFields(product);
@@ -214,6 +216,16 @@ const formatProduct = (
             discountPercent: pricing.discountPercent,
             calories: product.calories ?? null,
             preparationTime: product.preparationTime ?? null,
+            availableDays: Array.isArray(product.availableDays)
+                ? product.availableDays
+                : [],
+            availableFrom: product.availableFrom || "",
+            availableTo: product.availableTo || "",
+            recipe: product.recipe || "",
+            allergens: Array.isArray(product.allergens)
+                ? product.allergens
+                : [],
+            notes: product.notes || "",
         };
     }
 

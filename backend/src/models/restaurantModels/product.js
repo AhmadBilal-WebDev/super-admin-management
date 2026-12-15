@@ -13,6 +13,13 @@ const variantSchema = new mongoose.Schema(
         discountType: { type: String, default: "", trim: true, lowercase: true },
         calories: { type: Number, default: null, min: 0 },
         preparationTime: { type: Number, default: null, min: 0 },
+        // Hours / days for this variant only
+        availableDays: { type: [String], default: [] },
+        availableFrom: { type: String, default: "", trim: true },
+        availableTo: { type: String, default: "", trim: true },
+        recipe: { type: String, default: "", trim: true, maxlength: 5000 },
+        notes: { type: String, default: "", trim: true, maxlength: 1000 },
+        allergens: { type: [String], default: [] },
         // Legacy fields (ignored by API)
         sellingPrice: { type: Number, default: null, min: 0, select: false },
         discountPrice: { type: Number, default: null, min: 0, select: false },

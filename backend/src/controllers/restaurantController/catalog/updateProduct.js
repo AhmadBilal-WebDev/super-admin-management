@@ -334,46 +334,8 @@ const updateProduct = async (req, res) => {
             update.availabilityStatus = status;
         }
 
-        if (body.availableFrom !== undefined) {
-            update.availableFrom = String(body.availableFrom || "").trim();
-        }
-
-        if (body.availableTo !== undefined) {
-            update.availableTo = String(body.availableTo || "").trim();
-        }
-
-        if (body.recipe !== undefined) {
-            update.recipe = String(body.recipe || "").trim();
-        }
-
-        // Product-level calories/prepTime only when not using variants
-        if (body.calories !== undefined && body.variants === undefined) {
-            const nextVariants = product.variants || [];
-            if (!nextVariants.length) {
-                update.calories =
-                    body.calories === "" || body.calories === null
-                        ? null
-                        : Number(body.calories);
-            }
-        }
-
-        if (
-            body.preparationTime !== undefined &&
-            body.variants === undefined
-        ) {
-            const nextVariants = product.variants || [];
-            if (!nextVariants.length) {
-                update.preparationTime =
-                    body.preparationTime === "" ||
-                    body.preparationTime === null
-                        ? null
-                        : Number(body.preparationTime);
-            }
-        }
-
-        if (body.notes !== undefined) {
-            update.notes = String(body.notes || "").trim();
-        }
+        // Product-level meta only in simple mode (no variants)
+        const existingHasVariants = (product.variants || []).length > 0;
 
         if (body.isActive !== undefined) {
             update.isActive = parseBoolean(body.isActive, product.isActive);
@@ -397,8 +359,15 @@ const updateProduct = async (req, res) => {
                     update.price = productPricing.price;
                     update.discount = productPricing.discount;
                     update.discountType = productPricing.discountType || "";
+                    // Clear product-level fields — they live on each variant
                     update.calories = null;
                     update.preparationTime = null;
+                    update.availableDays = [];
+                    update.availableFrom = "";
+                    update.availableTo = "";
+                    update.recipe = "";
+                    update.notes = "";
+                    update.allergens = [];
                 } else {
                     // Cleared variants → simple mode
                     if (body.price === undefined && update.price === undefined) {
@@ -431,8 +400,69 @@ const updateProduct = async (req, res) => {
                                 ? null
                                 : Number(body.preparationTime);
                     }
+
+                    if (body.availableFrom !== undefined) {
+                        update.availableFrom = String(
+                            body.availableFrom || ""
+                        ).trim();
+                    }
+                    if (body.availableTo !== undefined) {
+                        update.availableTo = String(
+                            body.availableTo || ""
+                        ).trim();
+                    }
+                    if (body.recipe !== undefined) {
+                        update.recipe = String(body.recipe || "").trim();
+                    }
+                    if (body.notes !== undefined) {
+                        update.notes = String(body.notes || "").trim();
+                    }
+                    if (body.availableDays !== undefined) {
+                        update.availableDays = normalizeDays(
+                            body.availableDays
+                        );
+                    }
+                    if (body.allergens !== undefined) {
+                        update.allergens = normalizeAllergens(body.allergens);
+                    }
+                }
+            } else if (!existingHasVariants) {
+                // Simple product — allow product-level meta updates
+                if (body.calories !== undefined) {
+                    update.calories =
+                        body.calories === "" || body.calories === null
+                            ? null
+                            : Number(body.calories);
+                }
+                if (body.preparationTime !== undefined) {
+                    update.preparationTime =
+                        body.preparationTime === "" ||
+                        body.preparationTime === null
+                            ? null
+                            : Number(body.preparationTime);
+                }
+                if (body.availableFrom !== undefined) {
+                    update.availableFrom = String(
+                        body.availableFrom || ""
+                    ).trim();
+                }
+                if (body.availableTo !== undefined) {
+                    update.availableTo = String(body.availableTo || "").trim();
+                }
+                if (body.recipe !== undefined) {
+                    update.recipe = String(body.recipe || "").trim();
+                }
+                if (body.notes !== undefined) {
+                    update.notes = String(body.notes || "").trim();
+                }
+                if (body.availableDays !== undefined) {
+                    update.availableDays = normalizeDays(body.availableDays);
+                }
+                if (body.allergens !== undefined) {
+                    update.allergens = normalizeAllergens(body.allergens);
                 }
             }
+
             if (body.addons !== undefined) {
                 update.addons = normalizeAddons(body.addons);
             }
@@ -443,12 +473,6 @@ const updateProduct = async (req, res) => {
                 update.image = normalizeImageUrl(
                     body.image !== undefined ? body.image : body.img
                 );
-            }
-            if (body.availableDays !== undefined) {
-                update.availableDays = normalizeDays(body.availableDays);
-            }
-            if (body.allergens !== undefined) {
-                update.allergens = normalizeAllergens(body.allergens);
             }
         } catch (parseError) {
             return res.status(400).json({
