@@ -51,7 +51,6 @@ const extraSchema = new mongoose.Schema(
         name: { type: String, required: true, trim: true },
         price: { type: Number, required: true, min: 0, default: 0 },
         image: { type: String, default: "", trim: true },
-        description: { type: String, default: "", trim: true, maxlength: 500 },
         unit: { type: String, default: "pc", trim: true, lowercase: true },
         unitQuantity: { type: Number, default: 1, min: 0 },
         isActive: { type: Boolean, default: true },

@@ -179,7 +179,6 @@ const formatProduct = (
             name: extra.name,
             price: extra.price ?? 0,
             image: extra.image || "",
-            description: extra.description || "",
             unit: extra.unit || "pc",
             unitQuantity: extra.unitQuantity ?? 1,
             isActive: extra.isActive !== false,

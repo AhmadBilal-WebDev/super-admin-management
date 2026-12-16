@@ -309,9 +309,6 @@ const normalizeExtras = (raw) => {
             name,
             price,
             image: normalizeImageUrl(extra?.image || extra?.img),
-            description: extra?.description
-                ? String(extra.description).trim()
-                : "",
             unit: normalizeAddonUnit(extra?.unit),
             unitQuantity: unitQuantity || 1,
             isActive: parseBoolean(extra?.isActive, true),
