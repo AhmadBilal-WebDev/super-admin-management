@@ -13,6 +13,7 @@ const formatCartItem = (item) => ({
     variantId: item.variantId || item.variant?.variantId || null,
     variant: item.variant || null,
     addons: item.addons || [],
+    extras: item.extras || [],
     notes: item.notes || "",
     lineSubtotal: item.lineSubtotal ?? 0,
     lineTax: item.lineTax ?? 0,

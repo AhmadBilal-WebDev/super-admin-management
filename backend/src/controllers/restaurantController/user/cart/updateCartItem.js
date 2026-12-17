@@ -104,6 +104,7 @@ const updateCartItem = async (req, res) => {
                     quantity: nextQuantity,
                     variantId: item.variantId || item.variant?.variantId,
                     addons: item.addons,
+                    extras: item.extras,
                     notes: item.notes,
                 },
             ],
@@ -125,6 +126,7 @@ const updateCartItem = async (req, res) => {
         item.variantId = next.variantId;
         item.variant = next.variant;
         item.addons = next.addons;
+        item.extras = next.extras;
         item.notes = next.notes;
         item.name = next.name;
         item.sku = next.sku;

@@ -5,6 +5,7 @@ import {
     resolveBranchForMerchant,
     buildBranchVisibilityFilter,
     getMerchantBranches,
+    parseBoolean,
 } from "../../../utils/restaurantUtils/catalogScope.js";
 
 const pickValue = (...values) => {
@@ -20,6 +21,7 @@ const pickValue = (...values) => {
  * Public deals — no auth.
  * Requires frontendDomainUrl + branchName (or branchId).
  * Returns: that branch's deals + showAllBranches deals.
+ * Each deal.branch = the requested branch detail only.
  */
 const getPublicDeals = async (req, res) => {
     try {
@@ -101,9 +103,48 @@ const getPublicDeals = async (req, res) => {
             filter.$and = dateClause;
         }
 
+        const availabilityStatus = pickValue(
+            req.body?.availabilityStatus,
+            req.query?.availabilityStatus
+        );
+        if (availabilityStatus) {
+            filter.availabilityStatus = availabilityStatus.toLowerCase();
+        }
+
         const tag = pickValue(req.body?.tag, req.query?.tag);
         if (tag) {
             filter.tags = tag.toLowerCase();
+        }
+
+        const search = pickValue(req.body?.search, req.query?.search);
+        if (search) {
+            const searchClause = {
+                $or: [
+                    { name: { $regex: search, $options: "i" } },
+                    { slug: { $regex: search, $options: "i" } },
+                    { sku: { $regex: search, $options: "i" } },
+                    { shortDescription: { $regex: search, $options: "i" } },
+                    { description: { $regex: search, $options: "i" } },
+                ],
+            };
+
+            if (filter.$and) {
+                filter.$and.push(searchClause);
+            } else if (filter.$or) {
+                const branchOr = filter.$or;
+                delete filter.$or;
+                filter.$and = [{ $or: branchOr }, searchClause];
+            } else {
+                Object.assign(filter, searchClause);
+            }
+        }
+
+        const featuredRaw = pickValue(
+            req.body?.isFeatured,
+            req.query?.isFeatured
+        );
+        if (featuredRaw !== "") {
+            filter.isFeatured = parseBoolean(featuredRaw, true);
         }
 
         const [deals, merchantBranches] = await Promise.all([
@@ -113,6 +154,13 @@ const getPublicDeals = async (req, res) => {
             }),
             getMerchantBranches(merchant._id),
         ]);
+
+        const requestedBranch = {
+            id: branch._id,
+            name: branch.name,
+            slug: branch.slug || "",
+            branchCode: branch.branchCode || "",
+        };
 
         // Response branch list = only the requested branch (not every store)
         const liveAllBranches = {
@@ -126,12 +174,7 @@ const getPublicDeals = async (req, res) => {
             message: "Deals fetched successfully",
             count: deals.length,
             frontendDomainUrl: merchant.frontendDomainUrl,
-            branch: {
-                id: branch._id,
-                name: branch.name,
-                slug: branch.slug || "",
-                branchCode: branch.branchCode || "",
-            },
+            branch: [requestedBranch],
             deals: deals.map((deal) => formatDeal(deal, liveAllBranches)),
         });
     } catch (error) {

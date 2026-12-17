@@ -36,6 +36,7 @@ const upsertCartItem = async (req, res) => {
             quantity,
             variantId,
             addons,
+            extras,
             notes,
         } = req.body || {};
 
@@ -71,6 +72,7 @@ const upsertCartItem = async (req, res) => {
                     quantity: quantity || 1,
                     variantId,
                     addons,
+                    extras,
                     notes,
                 },
             ],
@@ -88,12 +90,14 @@ const upsertCartItem = async (req, res) => {
 
         cart.branchId = validated.branch._id;
         cart.branchName = validated.branch.name;
-        cart.items = mergedItems;
+        // Replace array fully so mongoose does not keep stale duplicate subdocs
+        cart.set("items", mergedItems);
         cart.itemsCount = totals.itemsCount;
         cart.subtotal = totals.subtotal;
         cart.taxTotal = totals.taxTotal;
         cart.grandTotal = totals.grandTotal;
         cart.currency = merchant.currency || "PKR";
+        cart.markModified("items");
 
         await cart.save();
 

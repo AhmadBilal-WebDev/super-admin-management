@@ -16,6 +16,10 @@ const collectDealImages = (deal) => {
 
     if (deal.image) images.push(deal.image);
 
+    for (const item of deal.items || []) {
+        if (item.image) images.push(item.image);
+    }
+
     for (const variant of deal.variants || []) {
         if (variant.image) images.push(variant.image);
         for (const item of variant.items || []) {
@@ -25,6 +29,10 @@ const collectDealImages = (deal) => {
 
     for (const addon of deal.addons || []) {
         if (addon.image) images.push(addon.image);
+    }
+
+    for (const extra of deal.extras || []) {
+        if (extra.image) images.push(extra.image);
     }
 
     return [...new Set(images.filter(Boolean))];

@@ -40,22 +40,91 @@ const resolveUnitPrice = (product, variant) => {
     }).finalPrice;
 };
 
+const toPlainCartItem = (item) => {
+    if (!item) return {};
+    if (typeof item.toObject === "function") {
+        return item.toObject({ depopulate: true });
+    }
+    return item;
+};
+
+const toIdString = (value) => {
+    if (value === undefined || value === null || value === "") return "";
+    if (typeof value === "object") {
+        if (value._id !== undefined && value._id !== null) {
+            return String(value._id).trim();
+        }
+        if (typeof value.toString === "function") {
+            const asString = value.toString();
+            if (asString && asString !== "[object Object]") {
+                return String(asString).trim();
+            }
+        }
+    }
+    return String(value).trim();
+};
+
 const normalizeAddonKey = (addons = []) =>
     (Array.isArray(addons) ? addons : [])
         .map((addon) => ({
-            addonId: String(addon.addonId || addon.id || "").trim(),
-            quantity: Number(addon.quantity || 1),
+            addonId: toIdString(
+                addon?.addonId || addon?._id || addon?.id || ""
+            ),
+            quantity: Number(addon?.quantity || 1),
         }))
         .filter((addon) => addon.addonId)
         .sort((a, b) => a.addonId.localeCompare(b.addonId))
         .map((addon) => `${addon.addonId}:${addon.quantity}`)
         .join("|");
 
+const normalizeExtraKey = (extras = []) =>
+    (Array.isArray(extras) ? extras : [])
+        .map((extra) => ({
+            extraId: toIdString(
+                extra?.extraId || extra?._id || extra?.id || ""
+            ),
+            quantity: Number(extra?.quantity || 1),
+        }))
+        .filter((extra) => extra.extraId)
+        .sort((a, b) => a.extraId.localeCompare(b.extraId))
+        .map((extra) => `${extra.extraId}:${extra.quantity}`)
+        .join("|");
+
 const cartItemKey = (item = {}) => {
-    const productId = String(item.productId || "").trim();
-    const variantId = String(item.variantId || item.variant?.variantId || "").trim();
-    const notes = String(item.notes || "").trim().toLowerCase();
-    return `${productId}::${variantId}::${normalizeAddonKey(item.addons)}::${notes}`;
+    const plain = toPlainCartItem(item);
+    const productId = toIdString(plain.productId);
+    const variantId = toIdString(
+        plain.variantId || plain.variant?.variantId || ""
+    );
+    const notes = String(plain.notes || "").trim().toLowerCase();
+    return `${productId}::${variantId}::${normalizeAddonKey(plain.addons)}::${normalizeExtraKey(plain.extras)}::${notes}`;
+};
+
+const recomputeLineMoney = (item, quantity) => {
+    const qty = Number(quantity) || 0;
+    const addonsTotal = (item.addons || []).reduce(
+        (sum, addon) =>
+            sum + (Number(addon.price) || 0) * (Number(addon.quantity) || 1),
+        0
+    );
+    const extrasTotal = (item.extras || []).reduce(
+        (sum, extra) =>
+            sum + (Number(extra.price) || 0) * (Number(extra.quantity) || 1),
+        0
+    );
+    const lineSubtotal = roundMoney(
+        ((Number(item.unitPrice) || 0) + addonsTotal + extrasTotal) * qty
+    );
+    const lineTax = roundMoney(
+        ((Number(item.tax) || 0) / 100) * lineSubtotal
+    );
+
+    return {
+        quantity: qty,
+        lineSubtotal,
+        lineTax,
+        lineTotal: roundMoney(lineSubtotal + lineTax),
+    };
 };
 
 const findVariant = (product, variantId, variantName = "") => {
@@ -103,6 +172,28 @@ const findAddon = (product, addonId, addonName = "") => {
     if (!name) return null;
 
     return (product.addons || []).find(
+        (item) =>
+            item.isActive !== false &&
+            String(item.name || "").trim().toLowerCase() === name
+    );
+};
+
+const findExtra = (product, extraId, extraName = "") => {
+    if (extraId) {
+        if (typeof product.extras?.id === "function") {
+            const byId = product.extras.id(extraId);
+            if (byId) return byId;
+        }
+        const matched = (product.extras || []).find(
+            (item) => String(item._id) === String(extraId)
+        );
+        if (matched) return matched;
+    }
+
+    const name = String(extraName || "").trim().toLowerCase();
+    if (!name) return null;
+
+    return (product.extras || []).find(
         (item) =>
             item.isActive !== false &&
             String(item.name || "").trim().toLowerCase() === name
@@ -184,12 +275,41 @@ const normalizeLocalCartItems = (rawItems = []) => {
                 })
                 .filter(Boolean);
 
+            const extrasSource = Array.isArray(raw.extras)
+                ? raw.extras
+                : Array.isArray(raw.selectedExtras)
+                  ? raw.selectedExtras
+                  : [];
+
+            const extras = extrasSource
+                .map((extra) => {
+                    if (!extra) return null;
+                    if (typeof extra === "string") {
+                        if (mongoose.Types.ObjectId.isValid(extra)) {
+                            return { extraId: extra, quantity: 1 };
+                        }
+                        return { name: extra, quantity: 1 };
+                    }
+
+                    return {
+                        extraId:
+                            extra.extraId ||
+                            extra.id ||
+                            extra._id ||
+                            undefined,
+                        name: extra.name || "",
+                        quantity: Number(extra.quantity || 1),
+                    };
+                })
+                .filter(Boolean);
+
             return {
                 productId: String(productId || "").trim(),
                 quantity: Number(raw.quantity || 1),
                 variantId: variantId ? String(variantId).trim() : undefined,
                 variantName: String(variantName || "").trim(),
                 addons,
+                extras,
                 notes: String(notes || "").trim(),
                 // keep local key for debugging only
                 cartItemId: raw.cartItemId || "",
@@ -315,7 +435,71 @@ const buildSingleCartLine = (product, raw = {}, index = 0) => {
         }
     }
 
-    const lineSubtotal = roundMoney((unitPrice + addonsTotal) * quantity);
+    const selectedExtras = [];
+    let extrasTotal = 0;
+    const rawExtras = Array.isArray(raw.extras)
+        ? raw.extras
+        : Array.isArray(raw.selectedExtras)
+          ? raw.selectedExtras
+          : [];
+
+    for (const rawExtra of rawExtras) {
+        const extraId = rawExtra?.extraId || rawExtra?.id || rawExtra?._id;
+        const extraName = rawExtra?.name || "";
+        const extraQty = Number(rawExtra?.quantity || 1);
+
+        if (
+            (!extraId && !extraName) ||
+            !Number.isFinite(extraQty) ||
+            extraQty < 1
+        ) {
+            return { error: `Invalid extra on ${product.name}` };
+        }
+
+        const extra = findExtra(product, extraId, extraName);
+        if (!extra || extra.isActive === false) {
+            return {
+                error: `Extra not available on ${product.name}${
+                    extraName ? `: ${extraName}` : ""
+                }`,
+            };
+        }
+
+        if (extraQty > (extra.maxQuantity || 1)) {
+            return {
+                error: `Extra ${extra.name} max quantity is ${extra.maxQuantity || 1}`,
+            };
+        }
+
+        const extraLine = roundMoney(Number(extra.price) * extraQty);
+        extrasTotal += extraLine;
+        selectedExtras.push({
+            extraId: extra._id,
+            name: extra.name,
+            price: Number(extra.price) || 0,
+            quantity: extraQty,
+            lineTotal: extraLine,
+        });
+    }
+
+    const requiredExtras = (product.extras || []).filter(
+        (extra) => extra.isRequired === true && extra.isActive !== false
+    );
+
+    for (const required of requiredExtras) {
+        const selected = selectedExtras.find(
+            (extra) => String(extra.extraId) === String(required._id)
+        );
+        if (!selected) {
+            return {
+                error: `Required extra missing: ${required.name} on ${product.name}`,
+            };
+        }
+    }
+
+    const lineSubtotal = roundMoney(
+        (unitPrice + addonsTotal + extrasTotal) * quantity
+    );
     const lineTax = roundMoney(
         ((Number(product.tax) || 0) / 100) * lineSubtotal
     );
@@ -353,6 +537,7 @@ const buildSingleCartLine = (product, raw = {}, index = 0) => {
                       price: null,
                   },
             addons: selectedAddons,
+            extras: selectedExtras,
             notes: String(raw.notes || "").trim(),
             lineSubtotal,
             lineTax,
@@ -381,15 +566,66 @@ const recalculateCartTotals = (items = []) => {
     };
 };
 
-const mergeCartItemLists = (existingItems = [], incomingItems = []) => {
-    const merged = [...(existingItems || [])];
+const collapseCartItemsByKey = (items = []) => {
+    const collapsed = [];
 
-    for (const incoming of incomingItems || []) {
-        const key = cartItemKey(incoming);
-        const foundIndex = merged.findIndex((item) => cartItemKey(item) === key);
+    for (const raw of items || []) {
+        const plain = toPlainCartItem(raw);
+        const next = {
+            ...plain,
+            extras: Array.isArray(plain.extras) ? plain.extras : [],
+            addons: Array.isArray(plain.addons) ? plain.addons : [],
+        };
+        const key = cartItemKey(next);
+        const foundIndex = collapsed.findIndex(
+            (item) => cartItemKey(item) === key
+        );
 
         if (foundIndex === -1) {
-            merged.push(incoming);
+            collapsed.push({
+                ...next,
+                ...recomputeLineMoney(next, next.quantity),
+            });
+            continue;
+        }
+
+        const current = collapsed[foundIndex];
+        const nextQty =
+            (Number(current.quantity) || 0) + (Number(next.quantity) || 0);
+        collapsed[foundIndex] = {
+            ...current,
+            ...recomputeLineMoney(current, nextQty),
+        };
+    }
+
+    return collapsed;
+};
+
+const mergeCartItemLists = (existingItems = [], incomingItems = []) => {
+    // Plain objects first — mongoose subdocs break key match / object spread
+    let merged = collapseCartItemsByKey(existingItems);
+
+    for (const incomingRaw of incomingItems || []) {
+        const incomingPlain = toPlainCartItem(incomingRaw);
+        const incoming = {
+            ...incomingPlain,
+            extras: Array.isArray(incomingPlain.extras)
+                ? incomingPlain.extras
+                : [],
+            addons: Array.isArray(incomingPlain.addons)
+                ? incomingPlain.addons
+                : [],
+        };
+        const key = cartItemKey(incoming);
+        const foundIndex = merged.findIndex(
+            (item) => cartItemKey(item) === key
+        );
+
+        if (foundIndex === -1) {
+            merged.push({
+                ...incoming,
+                ...recomputeLineMoney(incoming, incoming.quantity),
+            });
             continue;
         }
 
@@ -397,31 +633,41 @@ const mergeCartItemLists = (existingItems = [], incomingItems = []) => {
         const nextQty =
             (Number(current.quantity) || 0) + (Number(incoming.quantity) || 0);
 
-        const rebuilt = {
+        merged[foundIndex] = {
             ...current,
-            quantity: nextQty,
+            unitPrice: incoming.unitPrice ?? current.unitPrice,
+            basePrice: incoming.basePrice ?? current.basePrice,
+            discountPrice:
+                incoming.discountPrice !== undefined
+                    ? incoming.discountPrice
+                    : current.discountPrice,
+            addons: incoming.addons?.length ? incoming.addons : current.addons,
+            extras: incoming.extras?.length ? incoming.extras : current.extras,
+            name: incoming.name || current.name,
+            sku: incoming.sku || current.sku,
+            image: incoming.image || current.image,
+            tax: incoming.tax ?? current.tax,
+            variantId: incoming.variantId ?? current.variantId,
+            variant: incoming.variant || current.variant,
+            notes: incoming.notes ?? current.notes,
+            ...recomputeLineMoney(
+                {
+                    ...current,
+                    unitPrice: incoming.unitPrice ?? current.unitPrice,
+                    addons: incoming.addons?.length
+                        ? incoming.addons
+                        : current.addons,
+                    extras: incoming.extras?.length
+                        ? incoming.extras
+                        : current.extras,
+                    tax: incoming.tax ?? current.tax,
+                },
+                nextQty
+            ),
         };
-
-        // Recompute money from unit prices already on line
-        const addonsTotal = (rebuilt.addons || []).reduce(
-            (sum, addon) =>
-                sum + (Number(addon.price) || 0) * (Number(addon.quantity) || 1),
-            0
-        );
-        const lineSubtotal = roundMoney(
-            ((Number(rebuilt.unitPrice) || 0) + addonsTotal) * nextQty
-        );
-        const lineTax = roundMoney(
-            ((Number(rebuilt.tax) || 0) / 100) * lineSubtotal
-        );
-
-        rebuilt.lineSubtotal = lineSubtotal;
-        rebuilt.lineTax = lineTax;
-        rebuilt.lineTotal = roundMoney(lineSubtotal + lineTax);
-        merged[foundIndex] = rebuilt;
     }
 
-    return merged;
+    return collapseCartItemsByKey(merged);
 };
 
 const buildValidatedCartItems = async ({

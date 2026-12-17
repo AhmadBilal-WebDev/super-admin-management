@@ -25,7 +25,34 @@ const VALID_DAYS = [
     "sunday",
 ];
 
-const roundMoney = (value) => Math.round(Number(value || 0) * 100) / 100;
+const VALID_DISCOUNT_TYPES = [
+    "promo",
+    "seasonal",
+    "happy_hour",
+    "clearance",
+    "launch",
+    "loyalty",
+    "flash",
+    "festival",
+    "other",
+];
+
+const VALID_ADDON_UNITS = [
+    "pc",
+    "pcs",
+    "piece",
+    "pieces",
+    "kg",
+    "g",
+    "ml",
+    "l",
+    "liter",
+    "litre",
+    "portion",
+    "pack",
+    "cup",
+    "slice",
+];
 
 const parseOptionalDate = (value, fieldName) => {
     if (value === undefined || value === null || value === "") {
@@ -48,164 +75,32 @@ const normalizeImageUrl = (raw) => {
     return String(raw).trim();
 };
 
-const normalizeVariantItems = (raw, variantName = "variant") => {
-    if (raw === undefined || raw === null || raw === "") return [];
+const normalizeDiscountType = (
+    raw,
+    { requiredWhenDiscount = false, discount = 0 } = {}
+) => {
+    const value = String(raw || "")
+        .trim()
+        .toLowerCase()
+        .replace(/\s+/g, "_");
 
-    const items = parseJsonField(raw, []);
-    if (!Array.isArray(items)) {
-        throw new Error(`Items must be an array for "${variantName}"`);
+    if (!value) {
+        if (requiredWhenDiscount && Number(discount) > 0) {
+            throw new Error(
+                "discountType is required when discount is greater than 0 (promo, seasonal, happy_hour, clearance, launch, loyalty, flash, festival, other)"
+            );
+        }
+        return "";
     }
 
-    return items.map((item) => {
-        const name = String(item?.name || "").trim();
-        if (!name) {
-            throw new Error(`Each item in "${variantName}" must have a name`);
-        }
-
-        const quantity = Math.max(1, Number(item?.quantity) || 1);
-        const price = Number(item?.price);
-
-        if (Number.isNaN(price) || price < 0) {
-            throw new Error(`Valid price is required for item "${name}"`);
-        }
-
-        return {
-            name,
-            quantity,
-            image: normalizeImageUrl(item?.image || item?.img),
-            price: roundMoney(price),
-            productId: item?.productId || null,
-            _lineTotal: roundMoney(price * quantity),
-        };
-    });
-};
-
-const stripItemHelpers = (item) => ({
-    name: item.name,
-    quantity: item.quantity,
-    image: item.image || "",
-    price: item.price,
-    productId: item.productId || null,
-});
-
-const normalizeVariants = (raw) => {
-    if (raw === undefined || raw === null || raw === "") return [];
-
-    const variants = parseJsonField(raw, []);
-    if (!Array.isArray(variants)) throw new Error("Variants must be an array");
-
-    return variants.map((variant) => {
-        const name = String(variant?.name || variant?.size || "").trim();
-        if (!name) throw new Error("Each variant must have a name");
-
-        const itemsWithHelpers = normalizeVariantItems(variant?.items, name);
-        if (!itemsWithHelpers.length) {
-            throw new Error(`Add at least one item inside variant "${name}"`);
-        }
-
-        const itemsTotal = roundMoney(
-            itemsWithHelpers.reduce((sum, item) => sum + item._lineTotal, 0)
+    if (!VALID_DISCOUNT_TYPES.includes(value)) {
+        throw new Error(
+            `Invalid discountType "${raw}". Use: promo, seasonal, happy_hour, clearance, launch, loyalty, flash, festival, other`
         );
+    }
 
-        // If client sends variant.price, it must match items sum
-        if (
-            variant?.price !== undefined &&
-            variant?.price !== null &&
-            variant?.price !== ""
-        ) {
-            const sentPrice = roundMoney(Number(variant.price));
-            if (Number.isNaN(sentPrice) || sentPrice !== itemsTotal) {
-                throw new Error(
-                    `Variant "${name}" price (${variant.price}) must equal items total (${itemsTotal})`
-                );
-            }
-        }
-
-        const variantPricing = resolvePricing({
-            price: itemsTotal,
-            discount: variant?.discount,
-            discountPercent: variant?.discountPercent,
-        });
-
-        if (variantPricing.error) {
-            throw new Error(`${variantPricing.error} for variant "${name}"`);
-        }
-
-        // If client sends finalPrice, it must match price after discount
-        if (
-            variant?.finalPrice !== undefined &&
-            variant?.finalPrice !== null &&
-            variant?.finalPrice !== ""
-        ) {
-            const sentFinal = roundMoney(Number(variant.finalPrice));
-            if (
-                Number.isNaN(sentFinal) ||
-                sentFinal !== variantPricing.finalPrice
-            ) {
-                throw new Error(
-                    `Variant "${name}" finalPrice (${variant.finalPrice}) must equal ${variantPricing.finalPrice} after ${variantPricing.discount}% discount`
-                );
-            }
-        }
-
-        const discountType = String(variant?.discountType || "")
-            .trim()
-            .toLowerCase()
-            .replace(/\s+/g, "_");
-        const allowedDiscountTypes = [
-            "promo",
-            "seasonal",
-            "happy_hour",
-            "clearance",
-            "launch",
-            "loyalty",
-            "flash",
-            "festival",
-            "other",
-        ];
-        if (variantPricing.discount > 0 && !discountType) {
-            throw new Error(
-                `discountType is required when discount > 0 for variant "${name}"`
-            );
-        }
-        if (discountType && !allowedDiscountTypes.includes(discountType)) {
-            throw new Error(
-                `Invalid discountType for variant "${name}". Use: promo, seasonal, happy_hour, clearance, launch, loyalty, flash, festival, other`
-            );
-        }
-
-        return {
-            name,
-            size: String(variant?.size || "").trim(),
-            portion: String(variant?.portion || "").trim(),
-            image: normalizeImageUrl(variant?.image || variant?.img),
-            price: variantPricing.price,
-            discount: variantPricing.discount,
-            discountType,
-            sku: variant?.sku ? String(variant.sku).trim().toUpperCase() : "",
-            isActive: parseBoolean(variant?.isActive, true),
-            items: itemsWithHelpers.map(stripItemHelpers),
-            _finalPrice: variantPricing.finalPrice,
-        };
-    });
+    return value;
 };
-
-const VALID_ADDON_UNITS = [
-    "pc",
-    "pcs",
-    "piece",
-    "pieces",
-    "kg",
-    "g",
-    "ml",
-    "l",
-    "liter",
-    "litre",
-    "portion",
-    "pack",
-    "cup",
-    "slice",
-];
 
 const normalizeAddonUnit = (raw) => {
     const unit = String(raw || "pc")
@@ -220,6 +115,121 @@ const normalizeAddonUnit = (raw) => {
     if (unit === "pcs" || unit === "piece" || unit === "pieces") return "pc";
     if (unit === "liter" || unit === "litre") return "l";
     return unit;
+};
+
+const normalizeDays = (raw) => {
+    if (raw === undefined || raw === null || raw === "") return [];
+    const parsed = parseJsonField(raw, raw);
+    const list = Array.isArray(parsed) ? parsed : [parsed];
+
+    return list
+        .map((day) => String(day).trim().toLowerCase())
+        .filter((day) => VALID_DAYS.includes(day));
+};
+
+const normalizeAllergens = (raw) => {
+    if (raw === undefined || raw === null || raw === "") return [];
+    const parsed = parseJsonField(raw, raw);
+    const list = Array.isArray(parsed) ? parsed : [parsed];
+    return list.map((item) => String(item).trim()).filter(Boolean);
+};
+
+/**
+ * Display-only items (included in deal).
+ * Shows name, qty + unit, description, maxQuantity for the customer.
+ */
+const normalizeDealItems = (raw, context = "deal") => {
+    if (raw === undefined || raw === null || raw === "") return [];
+
+    const items = parseJsonField(raw, []);
+    if (!Array.isArray(items)) {
+        throw new Error(`Items must be an array for "${context}"`);
+    }
+
+    return items.map((item) => {
+        const name = String(item?.name || "").trim();
+        if (!name) {
+            throw new Error(`Each item in "${context}" must have a name`);
+        }
+
+        const quantity = Number(item?.quantity ?? 1);
+        if (Number.isNaN(quantity) || quantity < 0) {
+            throw new Error(`Invalid quantity for item "${name}"`);
+        }
+
+        let unit = "pc";
+        try {
+            unit = normalizeAddonUnit(item?.unit);
+        } catch (error) {
+            throw new Error(`${error.message} for item "${name}"`);
+        }
+
+        const maxQuantity = Math.max(
+            1,
+            Number(item?.maxQuantity ?? quantity) || 1
+        );
+
+        return {
+            name,
+            description: item?.description
+                ? String(item.description).trim()
+                : "",
+            quantity: quantity || 1,
+            unit,
+            maxQuantity,
+            image: normalizeImageUrl(item?.image || item?.img),
+            productId: item?.productId || null,
+        };
+    });
+};
+
+const normalizeVariants = (raw) => {
+    if (raw === undefined || raw === null || raw === "") return [];
+
+    const variants = parseJsonField(raw, []);
+    if (!Array.isArray(variants)) throw new Error("Variants must be an array");
+
+    return variants.map((variant) => {
+        const name = String(variant?.name || variant?.size || "").trim();
+        if (!name) throw new Error("Each variant must have a name");
+
+        const pricing = resolvePricing({
+            price: variant?.price,
+            discount: variant?.discount,
+            discountPercent: variant?.discountPercent,
+            discountPrice: variant?.discountPrice,
+        });
+
+        if (pricing.error) {
+            throw new Error(`${pricing.error} for variant "${name}"`);
+        }
+
+        let discountType = "";
+        try {
+            discountType = normalizeDiscountType(variant?.discountType, {
+                requiredWhenDiscount: true,
+                discount: pricing.discount,
+            });
+        } catch (error) {
+            throw new Error(`${error.message} for variant "${name}"`);
+        }
+
+        const items = normalizeDealItems(variant?.items, name);
+
+        return {
+            name,
+            size: String(variant?.size || "").trim(),
+            portion: String(variant?.portion || "").trim(),
+            image: normalizeImageUrl(variant?.image || variant?.img),
+            price: pricing.price,
+            discount: pricing.discount,
+            discountType,
+            sku: variant?.sku ? String(variant.sku).trim().toUpperCase() : "",
+            isActive: parseBoolean(variant?.isActive, true),
+            items,
+            _finalPrice: pricing.finalPrice,
+        };
+    });
 };
 
 const normalizeAddons = (raw) => {
@@ -257,12 +267,50 @@ const normalizeAddons = (raw) => {
     });
 };
 
+const normalizeExtras = (raw) => {
+    if (raw === undefined || raw === null || raw === "") return [];
+
+    const extras = parseJsonField(raw, []);
+    if (!Array.isArray(extras)) throw new Error("Extras must be an array");
+
+    return extras.map((extra) => {
+        const name = String(extra?.name || "").trim();
+        const price = Number(extra?.price ?? 0);
+
+        if (!name) throw new Error("Each extra must have a name");
+        if (Number.isNaN(price) || price < 0) {
+            throw new Error(`Invalid price for extra "${name}"`);
+        }
+
+        const unitQuantity = Number(
+            extra?.unitQuantity ?? extra?.quantity ?? 1
+        );
+        if (Number.isNaN(unitQuantity) || unitQuantity < 0) {
+            throw new Error(`Invalid unitQuantity for extra "${name}"`);
+        }
+
+        return {
+            name,
+            price,
+            image: normalizeImageUrl(extra?.image || extra?.img),
+            unit: normalizeAddonUnit(extra?.unit),
+            unitQuantity: unitQuantity || 1,
+            isActive: parseBoolean(extra?.isActive, true),
+            isRequired: parseBoolean(extra?.isRequired, false),
+            maxQuantity: Math.max(1, Number(extra?.maxQuantity) || 1),
+        };
+    });
+};
+
 const syncDealPriceFromVariants = (variants = []) => {
     const active = variants.filter((v) => v.isActive !== false);
     const list = active.length ? active : variants;
 
     if (!list.length) {
         return {
+            price: 0,
+            discount: 0,
+            discountType: "",
             originalPrice: 0,
             discountPercent: 0,
             dealPrice: 0,
@@ -292,38 +340,26 @@ const syncDealPriceFromVariants = (variants = []) => {
         }
     }
 
+    const finalPrice =
+        cheapest._finalPrice !== undefined
+            ? cheapest._finalPrice
+            : resolvePricing({
+                  price: cheapest.price,
+                  discount: cheapest.discount,
+              }).finalPrice;
+
     return {
+        price: cheapest.price ?? 0,
+        discount: cheapest.discount ?? 0,
+        discountType: cheapest.discountType || "",
         originalPrice: cheapest.price ?? 0,
         discountPercent: cheapest.discount ?? 0,
-        dealPrice:
-            cheapest._finalPrice !== undefined
-                ? cheapest._finalPrice
-                : resolvePricing({
-                      price: cheapest.price,
-                      discount: cheapest.discount,
-                  }).finalPrice,
+        dealPrice: finalPrice,
     };
 };
 
 const stripVariantHelpers = (variants = []) =>
     variants.map(({ _finalPrice, ...variant }) => variant);
-
-const normalizeDays = (raw) => {
-    if (raw === undefined || raw === null || raw === "") return [];
-    const parsed = parseJsonField(raw, raw);
-    const list = Array.isArray(parsed) ? parsed : [parsed];
-
-    return list
-        .map((day) => String(day).trim().toLowerCase())
-        .filter((day) => VALID_DAYS.includes(day));
-};
-
-const normalizeAllergens = (raw) => {
-    if (raw === undefined || raw === null || raw === "") return [];
-    const parsed = parseJsonField(raw, raw);
-    const list = Array.isArray(parsed) ? parsed : [parsed];
-    return list.map((item) => String(item).trim()).filter(Boolean);
-};
 
 const assertSkuAvailable = async ({
     merchantId,
@@ -428,6 +464,10 @@ const addNewDeals = async (req, res) => {
             calories,
             preparationTime,
             notes,
+            price,
+            discount,
+            discountPercent,
+            discountPrice,
         } = req.body;
 
         if (!name || !String(name).trim()) {
@@ -503,6 +543,8 @@ const addNewDeals = async (req, res) => {
         let tags = [];
         let variants = [];
         let addons = [];
+        let extras = [];
+        let dealItems = [];
         let availableDays = [];
         let allergens = [];
 
@@ -511,6 +553,7 @@ const addNewDeals = async (req, res) => {
             parsedEnd = parseOptionalDate(endDate, "end date");
             variants = normalizeVariants(req.body.variants);
             addons = normalizeAddons(req.body.addons);
+            extras = normalizeExtras(req.body.extras);
             availableDays = normalizeDays(req.body.availableDays);
             allergens = normalizeAllergens(req.body.allergens);
 
@@ -524,13 +567,6 @@ const addNewDeals = async (req, res) => {
             });
         }
 
-        if (!variants.length) {
-            return res.status(400).json({
-                success: false,
-                message: "Add at least one variant with items",
-            });
-        }
-
         if (parsedStart && parsedEnd && parsedEnd < parsedStart) {
             return res.status(400).json({
                 success: false,
@@ -538,8 +574,53 @@ const addNewDeals = async (req, res) => {
             });
         }
 
-        const dealPricing = syncDealPriceFromVariants(variants);
-        const storedVariants = stripVariantHelpers(variants);
+        let dealPrice = 0;
+        let dealDiscount = 0;
+        let dealDiscountType = "";
+        let storedVariants = [];
+        let storedItems = [];
+
+        if (variants.length) {
+            // Variant mode: price/discount/items live on each variant
+            const synced = syncDealPriceFromVariants(variants);
+            dealPrice = synced.price;
+            dealDiscount = synced.discount;
+            dealDiscountType = synced.discountType || "";
+            storedVariants = stripVariantHelpers(variants);
+            storedItems = [];
+        } else {
+            // Simple mode: top-level price + discount + items
+            const pricing = resolvePricing({
+                price,
+                discount,
+                discountPercent,
+                discountPrice,
+            });
+
+            if (pricing.error) {
+                return res.status(400).json({
+                    success: false,
+                    message: pricing.error,
+                });
+            }
+
+            try {
+                dealDiscountType = normalizeDiscountType(req.body.discountType, {
+                    requiredWhenDiscount: true,
+                    discount: pricing.discount,
+                });
+                dealItems = normalizeDealItems(req.body.items, "deal");
+            } catch (error) {
+                return res.status(400).json({
+                    success: false,
+                    message: error.message,
+                });
+            }
+
+            dealPrice = pricing.price;
+            dealDiscount = pricing.discount;
+            storedItems = dealItems;
+        }
 
         tags = mergeTagsWithFlags({
             tags,
@@ -563,6 +644,11 @@ const addNewDeals = async (req, res) => {
                   ? Number(displayOrder)
                   : 0;
 
+        const finalPrice = resolvePricing({
+            price: dealPrice,
+            discount: dealDiscount,
+        }).finalPrice;
+
         const deal = await Deal.create({
             merchantId: scope.owner._id,
             bussinessId: scope.owner.bussinessId,
@@ -577,12 +663,17 @@ const addNewDeals = async (req, res) => {
                 : "",
             description: description ? String(description).trim() : "",
             image: normalizeImageUrl(req.body.image || req.body.img),
-            originalPrice: dealPricing.originalPrice,
-            discountPercent: dealPricing.discountPercent,
-            dealPrice: dealPricing.dealPrice,
+            price: dealPrice,
+            discount: dealDiscount,
+            discountType: dealDiscountType,
+            originalPrice: dealPrice,
+            discountPercent: dealDiscount,
+            dealPrice: finalPrice,
+            items: storedItems,
             tags,
             variants: storedVariants,
             addons,
+            extras,
             termsAndConditions: termsAndConditions
                 ? String(termsAndConditions).trim()
                 : "",
@@ -644,9 +735,12 @@ export default addNewDeals;
 export {
     parseOptionalDate,
     normalizeVariants,
+    normalizeDealItems,
     normalizeAddons,
+    normalizeExtras,
     normalizeDays,
     normalizeAllergens,
+    normalizeDiscountType,
     syncDealPriceFromVariants,
     stripVariantHelpers,
 };

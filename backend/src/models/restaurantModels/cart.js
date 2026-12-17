@@ -14,6 +14,20 @@ const cartAddonSchema = new mongoose.Schema(
     { _id: false }
 );
 
+const cartExtraSchema = new mongoose.Schema(
+    {
+        extraId: {
+            type: mongoose.Schema.Types.ObjectId,
+            required: true,
+        },
+        name: { type: String, default: "", trim: true },
+        price: { type: Number, default: 0, min: 0 },
+        quantity: { type: Number, required: true, min: 1, default: 1 },
+        lineTotal: { type: Number, default: 0, min: 0 },
+    },
+    { _id: false }
+);
+
 const cartItemSchema = new mongoose.Schema(
     {
         productId: {
@@ -50,6 +64,10 @@ const cartItemSchema = new mongoose.Schema(
         },
         addons: {
             type: [cartAddonSchema],
+            default: [],
+        },
+        extras: {
+            type: [cartExtraSchema],
             default: [],
         },
         notes: { type: String, default: "", trim: true, maxlength: 500 },

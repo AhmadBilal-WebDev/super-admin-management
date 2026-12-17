@@ -4,6 +4,10 @@ import {
     assertOwnerDomain,
     getFrontendDomainFromRequest,
 } from "../../../../utils/restaurantUtils/findManageableStaff.js";
+import {
+    mergeCartItemLists,
+    recalculateCartTotals,
+} from "../../../../utils/restaurantUtils/cartLineBuilder.js";
 
 const getCart = async (req, res) => {
     try {
@@ -32,6 +36,20 @@ const getCart = async (req, res) => {
                 currency: req.merchant.currency || "PKR",
                 items: [],
             });
+        }
+
+        // Heal older carts that accidentally stored duplicate lines
+        const collapsed = mergeCartItemLists(cart.items || [], []);
+        const beforeCount = Array.isArray(cart.items) ? cart.items.length : 0;
+        if (collapsed.length !== beforeCount) {
+            const totals = recalculateCartTotals(collapsed);
+            cart.set("items", collapsed);
+            cart.itemsCount = totals.itemsCount;
+            cart.subtotal = totals.subtotal;
+            cart.taxTotal = totals.taxTotal;
+            cart.grandTotal = totals.grandTotal;
+            cart.markModified("items");
+            await cart.save();
         }
 
         return res.status(200).json({

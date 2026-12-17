@@ -4,9 +4,12 @@ import formatDeal from "../../../utils/restaurantUtils/formatDeal.js";
 import {
     parseOptionalDate,
     normalizeVariants,
+    normalizeDealItems,
     normalizeAddons,
+    normalizeExtras,
     normalizeDays,
     normalizeAllergens,
+    normalizeDiscountType,
     syncDealPriceFromVariants,
     stripVariantHelpers,
 } from "./addNewDeals.js";
@@ -26,6 +29,7 @@ import {
     mergeTagsWithFlags,
     syncFlagsFromTags,
 } from "../../../constants/restaurantConstant/catalogTags.js";
+import { resolvePricing } from "../../../utils/restaurantUtils/productPricing.js";
 
 const updateDeal = async (req, res) => {
     try {
@@ -197,6 +201,8 @@ const updateDeal = async (req, res) => {
             update.notes = String(body.notes || "").trim();
         }
 
+        const existingHasVariants = (deal.variants || []).length > 0;
+
         try {
             if (body.startDate !== undefined) {
                 update.startDate = parseOptionalDate(
@@ -207,22 +213,150 @@ const updateDeal = async (req, res) => {
             if (body.endDate !== undefined) {
                 update.endDate = parseOptionalDate(body.endDate, "end date");
             }
+
             if (body.variants !== undefined) {
                 const variants = normalizeVariants(body.variants);
-                if (!variants.length) {
-                    return res.status(400).json({
-                        success: false,
-                        message: "Add at least one variant with items",
-                    });
-                }
-                const dealPricing = syncDealPriceFromVariants(variants);
                 update.variants = stripVariantHelpers(variants);
-                update.originalPrice = dealPricing.originalPrice;
-                update.discountPercent = dealPricing.discountPercent;
-                update.dealPrice = dealPricing.dealPrice;
+
+                if (variants.length) {
+                    const dealPricing = syncDealPriceFromVariants(variants);
+                    update.price = dealPricing.price;
+                    update.discount = dealPricing.discount;
+                    update.discountType = dealPricing.discountType || "";
+                    update.originalPrice = dealPricing.originalPrice;
+                    update.discountPercent = dealPricing.discountPercent;
+                    update.dealPrice = dealPricing.dealPrice;
+                    update.items = [];
+                } else {
+                    // Cleared variants → simple mode
+                    update.items = normalizeDealItems(
+                        body.items !== undefined ? body.items : deal.items,
+                        "deal"
+                    );
+
+                    if (
+                        body.price !== undefined ||
+                        body.discount !== undefined ||
+                        body.discountPercent !== undefined ||
+                        body.discountPrice !== undefined
+                    ) {
+                        const pricing = resolvePricing({
+                            price:
+                                body.price !== undefined
+                                    ? body.price
+                                    : deal.price ?? deal.originalPrice,
+                            discount:
+                                body.discount !== undefined
+                                    ? body.discount
+                                    : deal.discount ?? deal.discountPercent,
+                            discountPercent: body.discountPercent,
+                            discountPrice: body.discountPrice,
+                        });
+                        if (pricing.error) {
+                            return res.status(400).json({
+                                success: false,
+                                message: pricing.error,
+                            });
+                        }
+                        update.price = pricing.price;
+                        update.discount = pricing.discount;
+                        update.originalPrice = pricing.price;
+                        update.discountPercent = pricing.discount;
+                        update.dealPrice = pricing.finalPrice;
+                    } else if (
+                        update.price === undefined &&
+                        (deal.price || deal.originalPrice)
+                    ) {
+                        const pricing = resolvePricing({
+                            price: deal.price ?? deal.originalPrice,
+                            discount:
+                                deal.discount ?? deal.discountPercent ?? 0,
+                        });
+                        update.price = pricing.price;
+                        update.discount = pricing.discount;
+                        update.originalPrice = pricing.price;
+                        update.discountPercent = pricing.discount;
+                        update.dealPrice = pricing.finalPrice;
+                    } else if (
+                        body.price === undefined &&
+                        !(deal.price || deal.originalPrice)
+                    ) {
+                        return res.status(400).json({
+                            success: false,
+                            message:
+                                "Simple price is required when variants are empty",
+                        });
+                    }
+
+                    if (body.discountType !== undefined) {
+                        update.discountType = normalizeDiscountType(
+                            body.discountType,
+                            {
+                                requiredWhenDiscount: true,
+                                discount:
+                                    update.discount !== undefined
+                                        ? update.discount
+                                        : deal.discount ?? 0,
+                            }
+                        );
+                    }
+                }
+            } else if (!existingHasVariants) {
+                // Simple deal — top-level price / discount / items
+                if (
+                    body.price !== undefined ||
+                    body.discount !== undefined ||
+                    body.discountPercent !== undefined ||
+                    body.discountPrice !== undefined
+                ) {
+                    const pricing = resolvePricing({
+                        price:
+                            body.price !== undefined
+                                ? body.price
+                                : deal.price ?? deal.originalPrice,
+                        discount:
+                            body.discount !== undefined
+                                ? body.discount
+                                : deal.discount ?? deal.discountPercent,
+                        discountPercent: body.discountPercent,
+                        discountPrice: body.discountPrice,
+                    });
+                    if (pricing.error) {
+                        return res.status(400).json({
+                            success: false,
+                            message: pricing.error,
+                        });
+                    }
+                    update.price = pricing.price;
+                    update.discount = pricing.discount;
+                    update.originalPrice = pricing.price;
+                    update.discountPercent = pricing.discount;
+                    update.dealPrice = pricing.finalPrice;
+                }
+
+                if (body.discountType !== undefined) {
+                    update.discountType = normalizeDiscountType(
+                        body.discountType,
+                        {
+                            requiredWhenDiscount: true,
+                            discount:
+                                update.discount !== undefined
+                                    ? update.discount
+                                    : deal.discount ?? 0,
+                        }
+                    );
+                }
+
+                if (body.items !== undefined) {
+                    update.items = normalizeDealItems(body.items, "deal");
+                }
             }
+
             if (body.addons !== undefined) {
                 update.addons = normalizeAddons(body.addons);
+            }
+            if (body.extras !== undefined) {
+                update.extras = normalizeExtras(body.extras);
             }
             if (body.availableDays !== undefined) {
                 update.availableDays = normalizeDays(body.availableDays);
@@ -382,13 +516,15 @@ const updateDeal = async (req, res) => {
 
         const merchantBranches = await getMerchantBranches(owner._id);
         const liveAllBranches = { branches: merchantBranches };
+        const formattedDeal = formatDeal(deal, liveAllBranches);
 
         return res.status(200).json({
             success: true,
             message: "Deal updated successfully",
             frontendDomainUrl: owner.frontendDomainUrl,
             showAllBranches: deal.showAllBranches === true,
-            deal: formatDeal(deal, liveAllBranches),
+            branch: formattedDeal.branch,
+            deal: formattedDeal,
         });
     } catch (error) {
         if (error?.code === 11000) {

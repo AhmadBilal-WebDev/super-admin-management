@@ -1,20 +1,22 @@
 import { formatCatalogTags } from "../../constants/restaurantConstant/catalogTags.js";
-import { formatVariantPricing } from "./productPricing.js";
+import {
+    formatPricingFields,
+    formatVariantPricing,
+} from "./productPricing.js";
 import { buildProductBranchArray } from "./formatProduct.js";
 
-const roundMoney = (value) => Math.round(Number(value || 0) * 100) / 100;
-
-const formatVariantItem = (item) => {
-    const price = roundMoney(item.price ?? 0);
+const formatDealItem = (item) => {
     const quantity = item.quantity ?? 1;
+    const maxQuantity = item.maxQuantity ?? quantity;
 
     return {
         id: item._id,
         name: item.name,
+        description: item.description || "",
         quantity,
+        unit: item.unit || "pc",
+        maxQuantity,
         image: item.image || "",
-        price,
-        lineTotal: roundMoney(price * quantity),
         productId: item.productId || null,
     };
 };
@@ -24,14 +26,8 @@ const formatDeal = (deal, liveAllBranches = null) => {
     const branch = buildProductBranchArray(deal, liveAllBranches);
 
     const variants = (deal.variants || []).map((variant) => {
-        const items = (variant.items || []).map(formatVariantItem);
-        const itemsSubtotal = roundMoney(
-            items.reduce((sum, item) => sum + item.lineTotal, 0)
-        );
-        const vp = formatVariantPricing({
-            price: variant.price ?? itemsSubtotal,
-            discount: variant.discount ?? 0,
-        });
+        const items = (variant.items || []).map(formatDealItem);
+        const vp = formatVariantPricing(variant);
 
         return {
             id: variant._id,
@@ -46,14 +42,15 @@ const formatDeal = (deal, liveAllBranches = null) => {
             hasDiscount: vp.hasDiscount,
             discountAmount: vp.discountAmount,
             discountPercent: vp.discountPercent,
-            itemsSubtotal,
             sku: variant.sku || "",
             isActive: variant.isActive !== false,
             items,
         };
     });
 
-    return {
+    const hasVariants = variants.length > 0;
+
+    const base = {
         id: deal._id,
         merchantId: deal.merchantId,
         bussinessId: deal.bussinessId,
@@ -77,6 +74,17 @@ const formatDeal = (deal, liveAllBranches = null) => {
             isActive: addon.isActive !== false,
             isRequired: addon.isRequired === true,
             maxQuantity: addon.maxQuantity ?? 1,
+        })),
+        extras: (deal.extras || []).map((extra) => ({
+            id: extra._id,
+            name: extra.name,
+            price: extra.price ?? 0,
+            image: extra.image || "",
+            unit: extra.unit || "pc",
+            unitQuantity: extra.unitQuantity ?? 1,
+            isActive: extra.isActive !== false,
+            isRequired: extra.isRequired === true,
+            maxQuantity: extra.maxQuantity ?? 1,
         })),
         termsAndConditions: deal.termsAndConditions || "",
         availabilityStatus: deal.availabilityStatus || "available",
@@ -107,6 +115,29 @@ const formatDeal = (deal, liveAllBranches = null) => {
         createdAt: deal.createdAt,
         updatedAt: deal.updatedAt,
     };
+
+    // Simple mode → top-level price/discount/items
+    // Variant mode → those fields only on each variant
+    if (!hasVariants) {
+        const pricing = formatPricingFields({
+            price: deal.price ?? deal.originalPrice ?? 0,
+            discount: deal.discount ?? deal.discountPercent ?? 0,
+        });
+
+        return {
+            ...base,
+            price: pricing.price,
+            discount: pricing.discount,
+            discountType: deal.discountType || "",
+            finalPrice: pricing.finalPrice,
+            hasDiscount: pricing.hasDiscount,
+            discountAmount: pricing.discountAmount,
+            discountPercent: pricing.discountPercent,
+            items: (deal.items || []).map(formatDealItem),
+        };
+    }
+
+    return base;
 };
 
 export default formatDeal;
