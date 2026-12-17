@@ -22,9 +22,12 @@ import {
     assertProductPurchasable,
 } from "../../../../utils/restaurantUtils/productPricing.js";
 import notifyOwnerNewOrder from "../../../../utils/restaurantUtils/notifyOwnerNewOrder.js";
+import {
+    PAYMENT_OPTIONS,
+    normalizePaymentSelection,
+} from "../../../../constants/restaurantConstant/paymentOptions.js";
 
 const ORDER_MODES = ["delivery", "pickup", "dine_in"];
-const PAYMENT_METHODS = ["cod", "card", "wallet", "other"];
 
 const generateOrderNumber = () => {
     const stamp = Date.now().toString().slice(-8);
@@ -71,6 +74,7 @@ const clearCartAfterOrder = async (cart) => {
     cart.checkout = {
         isReady: false,
         orderMode: "",
+        paymentType: "",
         paymentMethod: "",
         selectedArea: "",
         latitude: "",
@@ -95,6 +99,7 @@ const createOrderDocument = async ({
     longitude,
     deliveryAddress,
     notes,
+    paymentType,
     paymentMethod,
     deliveryFee,
     orderItems,
@@ -140,8 +145,10 @@ const createOrderDocument = async ({
                 grandTotal: roundMoney(grandTotal),
                 currency: merchant.currency || "PKR",
                 notes: String(notes || "").trim(),
+                paymentType: paymentType || "",
                 paymentMethod,
-                paymentStatus: "pending",
+                paymentStatus:
+                    paymentType === "online" ? "pending" : "pending",
                 status: "pending",
                 statusHistory: [
                     {
@@ -192,9 +199,6 @@ const placeOrderFromCheckout = async ({ merchant, customer, req, res }) => {
 
     const checkout = cart.checkout;
     const orderMode = String(checkout.orderMode || "").trim().toLowerCase();
-    const paymentMethod = String(checkout.paymentMethod || "cod")
-        .trim()
-        .toLowerCase();
 
     if (!ORDER_MODES.includes(orderMode)) {
         return res.status(400).json({
@@ -203,12 +207,22 @@ const placeOrderFromCheckout = async ({ merchant, customer, req, res }) => {
         });
     }
 
-    if (!PAYMENT_METHODS.includes(paymentMethod)) {
+    // Step 1: paymentType (online|cod) → Step 2: paymentMethod under that type
+    const paymentSelection = normalizePaymentSelection({
+        paymentType: req.body?.paymentType,
+        paymentMethod: req.body?.paymentMethod,
+    });
+
+    if (paymentSelection.error) {
         return res.status(400).json({
             success: false,
-            message: "Saved checkout has invalid paymentMethod. Checkout again",
+            message: paymentSelection.error,
+            paymentOptions: PAYMENT_OPTIONS,
+            allowedMethods: paymentSelection.allowedMethods,
         });
     }
+
+    const { paymentType, paymentMethod } = paymentSelection;
 
     if (!checkout.latitude || !checkout.longitude) {
         return res.status(400).json({
@@ -229,6 +243,7 @@ const placeOrderFromCheckout = async ({ merchant, customer, req, res }) => {
         quantity: item.quantity,
         variantId: item.variantId || item.variant?.variantId,
         addons: item.addons,
+        extras: item.extras,
         notes: item.notes,
     }));
 
@@ -289,6 +304,7 @@ const placeOrderFromCheckout = async ({ merchant, customer, req, res }) => {
             price: null,
         },
         addons: item.addons || [],
+        extras: item.extras || [],
         notes: item.notes || "",
         lineSubtotal: item.lineSubtotal,
         lineTax: item.lineTax,
@@ -305,6 +321,7 @@ const placeOrderFromCheckout = async ({ merchant, customer, req, res }) => {
         longitude: checkout.longitude,
         deliveryAddress: checkout.deliveryAddress,
         notes: checkout.notes,
+        paymentType,
         paymentMethod,
         deliveryFee: fee,
         orderItems,
@@ -329,6 +346,13 @@ const placeOrderFromCheckout = async ({ merchant, customer, req, res }) => {
         success: true,
         message: "Order placed successfully from checkout",
         placedFrom: "checkout",
+        payment: {
+            paymentType,
+            paymentMethod,
+            paymentTypeLabel: paymentSelection.paymentTypeLabel,
+            paymentMethodLabel: paymentSelection.paymentMethodLabel,
+            payFirst: paymentSelection.payFirst,
+        },
         order: formatOrder(order, customer),
         cartCleared: true,
     });
@@ -368,6 +392,7 @@ const placeOrder = async (req, res) => {
             selectedArea,
             deliveryAddress,
             notes,
+            paymentType,
             paymentMethod,
             deliveryFee,
             items,
@@ -617,8 +642,70 @@ const placeOrder = async (req, res) => {
                 }
             }
 
+            const selectedExtras = [];
+            let extrasTotal = 0;
+            const rawExtras = Array.isArray(raw.extras) ? raw.extras : [];
+
+            for (const rawExtra of rawExtras) {
+                const extraId = rawExtra?.extraId || rawExtra?.id;
+                const extraQty = Number(rawExtra?.quantity || 1);
+
+                if (!extraId || !Number.isFinite(extraQty) || extraQty < 1) {
+                    return res.status(400).json({
+                        success: false,
+                        message: `Invalid extra on ${product.name}`,
+                    });
+                }
+
+                const extra = (product.extras || []).id
+                    ? (product.extras || []).id(extraId)
+                    : (product.extras || []).find(
+                          (item) => String(item._id) === String(extraId)
+                      );
+
+                if (!extra || extra.isActive === false) {
+                    return res.status(400).json({
+                        success: false,
+                        message: `Extra not available on ${product.name}`,
+                    });
+                }
+
+                if (extraQty > (extra.maxQuantity || 1)) {
+                    return res.status(400).json({
+                        success: false,
+                        message: `Extra ${extra.name} max quantity is ${extra.maxQuantity || 1}`,
+                    });
+                }
+
+                const extraLine = roundMoney(Number(extra.price) * extraQty);
+                extrasTotal += extraLine;
+                selectedExtras.push({
+                    extraId: extra._id,
+                    name: extra.name,
+                    price: Number(extra.price) || 0,
+                    quantity: extraQty,
+                    lineTotal: extraLine,
+                });
+            }
+
+            const requiredExtras = (product.extras || []).filter(
+                (extra) => extra.isRequired === true && extra.isActive !== false
+            );
+
+            for (const required of requiredExtras) {
+                const selected = selectedExtras.find(
+                    (extra) => String(extra.extraId) === String(required._id)
+                );
+                if (!selected) {
+                    return res.status(400).json({
+                        success: false,
+                        message: `Required extra missing: ${required.name} on ${product.name}`,
+                    });
+                }
+            }
+
             const lineSubtotal = roundMoney(
-                (unitPrice + addonsTotal) * quantity
+                (unitPrice + addonsTotal + extrasTotal) * quantity
             );
             const lineTax = roundMoney(
                 ((Number(product.tax) || 0) / 100) * lineSubtotal
@@ -659,6 +746,7 @@ const placeOrder = async (req, res) => {
                           price: null,
                       },
                 addons: selectedAddons,
+                extras: selectedExtras,
                 notes: String(raw.notes || "").trim(),
                 lineSubtotal,
                 lineTax,
@@ -666,14 +754,17 @@ const placeOrder = async (req, res) => {
             });
         }
 
-        const normalizedPayment = String(paymentMethod || "cod")
-            .trim()
-            .toLowerCase();
+        const paymentSelection = normalizePaymentSelection({
+            paymentType,
+            paymentMethod,
+        });
 
-        if (!PAYMENT_METHODS.includes(normalizedPayment)) {
+        if (paymentSelection.error) {
             return res.status(400).json({
                 success: false,
-                message: "paymentMethod must be cod, card, wallet, or other",
+                message: paymentSelection.error,
+                paymentOptions: PAYMENT_OPTIONS,
+                allowedMethods: paymentSelection.allowedMethods,
             });
         }
 
@@ -694,7 +785,8 @@ const placeOrder = async (req, res) => {
             longitude,
             deliveryAddress,
             notes,
-            paymentMethod: normalizedPayment,
+            paymentType: paymentSelection.paymentType,
+            paymentMethod: paymentSelection.paymentMethod,
             deliveryFee: fee,
             orderItems,
             itemsCount,

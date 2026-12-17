@@ -12,9 +12,9 @@ import {
     roundMoney,
 } from "../../../../utils/restaurantUtils/cartLineBuilder.js";
 import { isDeliveryInsideBranchServiceArea } from "../../../../utils/restaurantUtils/serviceAreaGeo.js";
+import { PAYMENT_OPTIONS } from "../../../../constants/restaurantConstant/paymentOptions.js";
 
 const ORDER_MODES = ["delivery", "pickup", "dine_in"];
-const PAYMENT_METHODS = ["cod", "card", "wallet", "other"];
 
 const formatBranchForCheckout = (branch) => ({
     id: branch._id,
@@ -69,7 +69,6 @@ const checkout = async (req, res) => {
             selectedArea,
             deliveryAddress,
             notes,
-            paymentMethod,
             deliveryFee,
             customerName,
             customerContact,
@@ -106,16 +105,9 @@ const checkout = async (req, res) => {
             });
         }
 
-        const normalizedPayment = String(paymentMethod || "cod")
-            .trim()
-            .toLowerCase();
-
-        if (!PAYMENT_METHODS.includes(normalizedPayment)) {
-            return res.status(400).json({
-                success: false,
-                message: "paymentMethod must be cod, card, wallet, or other",
-            });
-        }
+        // paymentType + paymentMethod selected on next (place-order) page
+        const normalizedPaymentType = "";
+        const normalizedPayment = "";
 
         const area = String(selectedArea || "").trim();
         if (normalizedMode === "delivery" && !area) {
@@ -140,6 +132,7 @@ const checkout = async (req, res) => {
             quantity: item.quantity,
             variantId: item.variantId || item.variant?.variantId,
             addons: item.addons,
+            extras: item.extras,
             notes: item.notes,
         }));
 
@@ -207,6 +200,7 @@ const checkout = async (req, res) => {
         cart.checkout = {
             isReady: true,
             orderMode: normalizedMode,
+            paymentType: normalizedPaymentType,
             paymentMethod: normalizedPayment,
             selectedArea: area,
             latitude: String(latitude).trim(),
@@ -237,8 +231,11 @@ const checkout = async (req, res) => {
             isDelivery: normalizedMode === "delivery",
             isPickup: normalizedMode === "pickup",
             isDineIn: normalizedMode === "dine_in",
-            paymentMethod: normalizedPayment,
-            isCOD: normalizedPayment === "cod",
+            paymentType: "",
+            paymentMethod: "",
+            paymentSelectionRequiredOnOrder: true,
+            // Step 1: pick type → Step 2: pick method under that type
+            paymentOptions: PAYMENT_OPTIONS,
             selectedArea: area,
             deliveryAddress: String(deliveryAddress || "").trim(),
             notes: String(notes || "").trim(),
@@ -279,15 +276,18 @@ const checkout = async (req, res) => {
         const placeOrderPayload = {
             frontendDomainUrl,
             useCheckout: true,
+            paymentType: "cod",
+            paymentMethod: "cash",
         };
 
         return res.status(200).json({
             success: true,
             message:
-                "Checkout saved successfully. Review details below, then POST /orders with useCheckout:true",
+                "Checkout saved. On next page select paymentType (online/cod), then paymentMethod, then POST /orders",
             checkoutAllowed: true,
             nextStep: "place-order",
             nextApi: "POST /api/restaurant/user/orders",
+            paymentOptions: PAYMENT_OPTIONS,
             merchant: {
                 id: merchant._id,
                 name: merchant.restaurantName || merchant.name || "",
@@ -303,7 +303,8 @@ const checkout = async (req, res) => {
                 isReady: true,
                 preparedAt,
                 orderMode: normalizedMode,
-                paymentMethod: normalizedPayment,
+                paymentType: "",
+                paymentMethod: "",
                 selectedArea: area,
                 deliveryAddress: String(deliveryAddress || "").trim(),
                 latitude: String(latitude).trim(),
@@ -319,9 +320,11 @@ const checkout = async (req, res) => {
             },
             cart: formatCart(cart),
             placeOrderPayload,
-            // Ready-to-copy test body for next API
             testPlaceOrderBody: {
+                frontendDomainUrl,
                 useCheckout: true,
+                paymentType: "cod",
+                paymentMethod: "cash",
             },
         });
     } catch (error) {

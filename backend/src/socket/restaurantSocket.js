@@ -52,19 +52,46 @@ const staffRoom = (staffId) => `staff:${String(staffId)}`;
 const customerRoom = (customerId) => `customer:${String(customerId)}`;
 const orderTrackingRoom = (orderId) => `order:${String(orderId)}:tracking`;
 
-const getTokenFromHandshake = (socket) => {
-    const authToken = socket.handshake?.auth?.token;
-    if (authToken) return String(authToken).replace(/^Bearer\s+/i, "").trim();
+const stripBearer = (value) =>
+    String(value || "")
+        .replace(/^Bearer\s+/i, "")
+        .trim();
 
-    const header = socket.handshake?.headers?.authorization;
-    if (header && String(header).startsWith("Bearer ")) {
-        return String(header).split(" ")[1];
+const getTokenFromHandshake = (socket) => {
+    const auth = socket.handshake?.auth || {};
+    const query = socket.handshake?.query || {};
+    const headers = socket.handshake?.headers || {};
+
+    const candidates = [
+        auth.token,
+        auth.accessToken,
+        auth.access_token,
+        auth.authorization,
+        headers.authorization,
+        headers.Authorization,
+        query.token,
+        query.accessToken,
+        query.access_token,
+    ];
+
+    for (const candidate of candidates) {
+        const token = stripBearer(candidate);
+        if (token) return token;
     }
 
-    const queryToken = socket.handshake?.query?.token;
-    if (queryToken) return String(queryToken).trim();
-
     return "";
+};
+
+const trackingSocketContract = {
+    path: "/socket.io",
+    readyEvent: "socket:ready",
+    subscribeEvent: "delivery:tracking:subscribe",
+    subscribedEvent: "delivery:tracking:subscribed",
+    unsubscribeEvent: "delivery:tracking:unsubscribe",
+    locationEvent: "delivery:location",
+    updateEvent: "delivery:tracking",
+    endedEvent: "delivery:tracking:ended",
+    recommendedEmitIntervalMs: 3000,
 };
 
 const authenticateSocket = async (socket) => {
@@ -243,8 +270,18 @@ const initRestaurantSocket = (httpServer) => {
                         message: result.message,
                         room: result.room,
                         tracking: result.tracking,
+                        socket: trackingSocketContract,
                     };
                     socket.emit("delivery:tracking:subscribed", response);
+                    // Immediate snapshot so map does not wait for next rider ping
+                    if (result.success && result.tracking) {
+                        socket.emit("delivery:tracking", {
+                            type: "tracking_snapshot",
+                            orderId: result._orderId || data?.orderId || data?.id,
+                            tracking: result.tracking,
+                            emittedAt: new Date().toISOString(),
+                        });
+                    }
                     if (typeof ack === "function") ack(response);
                 } catch (error) {
                     const response = {
@@ -289,6 +326,7 @@ const initRestaurantSocket = (httpServer) => {
                         session,
                         data
                     );
+                    // Ack includes tracking; live clients also get delivery:tracking emit
                     if (typeof ack === "function") ack(result);
                 } catch (error) {
                     const response = {
@@ -310,6 +348,7 @@ const initRestaurantSocket = (httpServer) => {
                 customerId: session.customerId,
                 merchantId: session.merchantId,
                 room,
+                tracking: trackingSocketContract,
             });
             return;
         }
@@ -350,6 +389,8 @@ const initRestaurantSocket = (httpServer) => {
             });
         }
 
+        bindDeliveryTrackingHandlers();
+
         socket.emit("socket:ready", {
             success: true,
             accountType: session.accountType,
@@ -365,6 +406,7 @@ const initRestaurantSocket = (httpServer) => {
                 ? deliveryRoom(session.merchantId)
                 : null,
             staffRoom: session.staffId ? staffRoom(session.staffId) : null,
+            tracking: trackingSocketContract,
         });
 
         socket.on("notifications:subscribe", () => {
@@ -409,8 +451,6 @@ const initRestaurantSocket = (httpServer) => {
                 staffRoom: session.staffId ? staffRoom(session.staffId) : null,
             });
         });
-
-        bindDeliveryTrackingHandlers();
 
         socket.on("disconnect", () => {
             // no-op

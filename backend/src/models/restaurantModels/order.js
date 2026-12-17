@@ -14,6 +14,20 @@ const orderAddonSchema = new mongoose.Schema(
     { _id: false }
 );
 
+const orderExtraSchema = new mongoose.Schema(
+    {
+        extraId: {
+            type: mongoose.Schema.Types.ObjectId,
+            default: null,
+        },
+        name: { type: String, required: true, trim: true },
+        price: { type: Number, required: true, min: 0 },
+        quantity: { type: Number, required: true, min: 1, default: 1 },
+        lineTotal: { type: Number, required: true, min: 0 },
+    },
+    { _id: false }
+);
+
 const orderItemSchema = new mongoose.Schema(
     {
         productId: {
@@ -46,6 +60,10 @@ const orderItemSchema = new mongoose.Schema(
         },
         addons: {
             type: [orderAddonSchema],
+            default: [],
+        },
+        extras: {
+            type: [orderExtraSchema],
             default: [],
         },
         notes: { type: String, default: "", trim: true, maxlength: 500 },
@@ -185,10 +203,33 @@ const orderSchema = new mongoose.Schema(
             trim: true,
             maxlength: 1000,
         },
+        // online = pay first | cod = pay on delivery/pickup
+        paymentType: {
+            type: String,
+            enum: ["online", "cod", ""],
+            default: "",
+            trim: true,
+            lowercase: true,
+        },
+        // Depends on paymentType:
+        // online → jazzcash | easypaisa | card | wallet
+        // cod → cash | card_swipe | other
         paymentMethod: {
             type: String,
-            enum: ["cod", "card", "wallet", "other"],
-            default: "cod",
+            enum: [
+                "jazzcash",
+                "easypaisa",
+                "card",
+                "wallet",
+                "cash",
+                "card_swipe",
+                "other",
+                // legacy
+                "cod",
+            ],
+            default: "cash",
+            trim: true,
+            lowercase: true,
         },
         paymentStatus: {
             type: String,

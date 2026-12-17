@@ -23,6 +23,7 @@ const formatCartItem = (item) => ({
 const formatCheckout = (checkout = {}) => ({
     isReady: checkout.isReady === true,
     orderMode: checkout.orderMode || "",
+    paymentType: checkout.paymentType || "",
     paymentMethod: checkout.paymentMethod || "",
     selectedArea: checkout.selectedArea || "",
     latitude: checkout.latitude || "",

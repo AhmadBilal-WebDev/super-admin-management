@@ -88,9 +88,15 @@ const resolveStaffBranchAccess = async (
         };
     }
 
-    const branchIds = normalizeIdList(source.branchIds ?? source.branchId);
+    // Prefer branchId(s); also accept branchName / slug / branchCode from frontend
+    const branchIds = normalizeIdList(
+        source.branchIds ?? source.branchId ?? source.branch_id
+    );
     const branchNames = normalizeIdList(
-        source.branchNames ?? source.branchName
+        source.branchNames ??
+            source.branchName ??
+            source.branch_name ??
+            source.branch
     );
 
     if (!branchIds.length && !branchNames.length) {
@@ -98,36 +104,41 @@ const resolveStaffBranchAccess = async (
             error: {
                 status: 400,
                 message:
-                    "Select at least one branch, or set showAllBranches/accessAllBranches to true",
+                    "branchId (or branchName) is required when showAllBranches is false",
             },
         };
     }
+
+    const escapeRegex = (value) =>
+        String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
     const orClauses = [];
     if (branchIds.length) {
         orClauses.push({ _id: { $in: branchIds } });
     }
     if (branchNames.length) {
-        orClauses.push(
-            ...branchNames.map((name) => ({
-                name: new RegExp(
-                    `^${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`,
-                    "i"
-                ),
-            }))
-        );
+        for (const name of branchNames) {
+            const exact = new RegExp(`^${escapeRegex(name)}$`, "i");
+            // Frontend often sends slug like "dha-phase-1"
+            orClauses.push(
+                { name: exact },
+                { slug: exact },
+                { branchCode: exact }
+            );
+        }
     }
 
     const branches = await Branch.find({
         merchantId: owner._id,
         $or: orClauses,
-    }).select("_id name");
+    }).select("_id name slug branchCode");
 
     if (!branches.length) {
         return {
             error: {
                 status: 404,
-                message: "Selected branch not found for this restaurant",
+                message:
+                    "Selected branch not found for this restaurant. Send valid branchId or branchName/slug",
             },
         };
     }

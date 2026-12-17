@@ -13,7 +13,8 @@ import {
 } from "../../socket/restaurantSocket.js";
 
 /** Client + server: protect API/DB/OSRM from spam */
-const LOCATION_MIN_INTERVAL_MS = 4000;
+// ~3s — realtime feel without overloading socket/DB/battery
+const LOCATION_MIN_INTERVAL_MS = 3000;
 const DB_WRITE_MIN_INTERVAL_MS = 12000;
 const DB_WRITE_MIN_DISTANCE_M = 35;
 const ROUTE_REFRESH_MIN_INTERVAL_MS = 90000;
@@ -194,17 +195,24 @@ const buildTrackingPayload = (order, extra = {}) => {
                 "Use OSM / Leaflet / react-native-maps with free tiles. Do not poll REST every second.",
         },
         socket: {
+            path: "/socket.io",
             room: orderTrackingRoom(order._id),
             subscribeEvent: "delivery:tracking:subscribe",
             unsubscribeEvent: "delivery:tracking:unsubscribe",
             locationEvent: "delivery:location",
             updateEvent: "delivery:tracking",
             endedEvent: "delivery:tracking:ended",
+            readyEvent: "socket:ready",
+            subscribedEvent: "delivery:tracking:subscribed",
         },
         clientHints: {
-            recommendedEmitIntervalMs: 5000,
-            minMoveMeters: 25,
+            // Rider should emit every ~3s; server min accept is LOCATION_MIN_INTERVAL_MS
+            recommendedEmitIntervalMs: LOCATION_MIN_INTERVAL_MS,
+            serverMinIntervalMs: LOCATION_MIN_INTERVAL_MS,
+            minMoveMeters: BROADCAST_MIN_DISTANCE_M,
             useSocketNotHttp: true,
+            pollFallbackOnlyIfSocketDown: true,
+            avoidHttpPollWhileSocketConnected: true,
         },
         trackingStartedAt: order.trackingStartedAt || null,
         trackingEndedAt: order.trackingEndedAt || null,
