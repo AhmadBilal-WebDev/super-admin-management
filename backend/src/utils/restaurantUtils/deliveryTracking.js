@@ -14,7 +14,7 @@ import {
 
 /** Client + server: protect API/DB/OSRM from spam */
 // ~3s — realtime feel without overloading socket/DB/battery
-const LOCATION_MIN_INTERVAL_MS = 3000;
+const LOCATION_MIN_INTERVAL_MS = 2500;
 const DB_WRITE_MIN_INTERVAL_MS = 12000;
 const DB_WRITE_MIN_DISTANCE_M = 35;
 const ROUTE_REFRESH_MIN_INTERVAL_MS = 90000;
