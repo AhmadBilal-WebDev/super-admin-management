@@ -1,3 +1,5 @@
+import { formatSavedAddresses } from "./formatSavedAddress.js";
+
 const getPublicCustomer = (customer, { branch = null, merchant = null } = {}) => ({
     id: customer._id,
     accountType: "customer",
@@ -15,7 +17,10 @@ const getPublicCustomer = (customer, { branch = null, merchant = null } = {}) =>
     frontendDomainUrl: merchant?.frontendDomainUrl || "",
     isVerified: customer.isVerified === true,
     lastLoginAt: customer.lastLoginAt || null,
-    // lat/lng are NOT on user — send with each order
+    savedAddresses: formatSavedAddresses(customer.savedAddresses || []),
+    savedAddressesCount: Array.isArray(customer.savedAddresses)
+        ? customer.savedAddresses.length
+        : 0,
 });
 
 export default getPublicCustomer;

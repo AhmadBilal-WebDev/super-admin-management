@@ -1,5 +1,70 @@
 import mongoose from "mongoose";
 
+const savedAddressSchema = new mongoose.Schema(
+    {
+        branchId: {
+            type: mongoose.Schema.Types.ObjectId,
+            ref: "branch",
+            required: true,
+            index: true,
+        },
+        branchName: {
+            type: String,
+            default: "",
+            trim: true,
+        },
+        // Map pin
+        latitude: {
+            type: String,
+            required: true,
+            trim: true,
+        },
+        longitude: {
+            type: String,
+            required: true,
+            trim: true,
+        },
+        // Human-readable place name / area
+        selectedArea: {
+            type: String,
+            default: "",
+            trim: true,
+            maxlength: 300,
+        },
+        locationLabel: {
+            type: String,
+            default: "",
+            trim: true,
+            maxlength: 300,
+        },
+        // Optional full delivery address text
+        deliveryAddress: {
+            type: String,
+            default: "",
+            trim: true,
+            maxlength: 500,
+        },
+        // Optional short tag: Home / Office / Other
+        label: {
+            type: String,
+            default: "",
+            trim: true,
+            maxlength: 40,
+        },
+        notes: {
+            type: String,
+            default: "",
+            trim: true,
+            maxlength: 300,
+        },
+        isDefault: {
+            type: Boolean,
+            default: false,
+        },
+    },
+    { _id: true, timestamps: true }
+);
+
 const customerSchema = new mongoose.Schema(
     {
         merchantId: {
@@ -52,6 +117,11 @@ const customerSchema = new mongoose.Schema(
             type: String,
             default: "",
             trim: true,
+        },
+        // Saved delivery / pickup locations (per branch)
+        savedAddresses: {
+            type: [savedAddressSchema],
+            default: [],
         },
         otp: {
             type: String,

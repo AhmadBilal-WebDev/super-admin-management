@@ -27,6 +27,10 @@ import checkout from "../../controllers/restaurantController/user/cart/checkout.
 import getCustomerNotifications from "../../controllers/restaurantController/user/notifications/getCustomerNotifications.js";
 import markCustomerNotificationRead from "../../controllers/restaurantController/user/notifications/markCustomerNotificationRead.js";
 import markAllCustomerNotificationsRead from "../../controllers/restaurantController/user/notifications/markAllCustomerNotificationsRead.js";
+import getSavedAddresses from "../../controllers/restaurantController/user/addresses/getSavedAddresses.js";
+import addSavedAddress from "../../controllers/restaurantController/user/addresses/addSavedAddress.js";
+import updateSavedAddress from "../../controllers/restaurantController/user/addresses/updateSavedAddress.js";
+import deleteSavedAddress from "../../controllers/restaurantController/user/addresses/deleteSavedAddress.js";
 
 const router = express.Router();
 
@@ -67,6 +71,12 @@ router.delete(
     deleteUserProfile
 );
 router.post("/auth/logout", userAuthMiddleware, userLogout);
+
+// Saved addresses / locations — login required
+router.get("/addresses", userAuthMiddleware, getSavedAddresses);
+router.post("/addresses", userAuthMiddleware, addSavedAddress);
+router.put("/addresses/:addressId", userAuthMiddleware, updateSavedAddress);
+router.delete("/addresses/:addressId", userAuthMiddleware, deleteSavedAddress);
 
 // Cart / Checkout — login required (guest uses localStorage on frontend)
 router.get("/cart", userAuthMiddleware, getCart);
